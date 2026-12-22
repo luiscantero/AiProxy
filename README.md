@@ -116,7 +116,7 @@ values while you edit.
   listing `gpt-4o-mini` explicitly still outranks a looser `gpt-4o` above it.
   Models you leave out are not excluded — they simply carry no ranking, so listing
   your top few is enough. An entry that matches nothing you have connected is
-  dropped at startup with a warning. Leave the list empty and both features behave
+  ignored, with a warning at startup. Leave the list empty and both features behave
   exactly as they did before it existed.
 - `OpenAiProviders` — a list of OpenAI-compatible upstreams to expose (OpenAI,
   OpenRouter, Groq, DeepSeek, xAI, Gemini's OpenAI endpoint, local runtimes,
@@ -388,8 +388,9 @@ replaces it with the **newest version of the same model line** and carries on:
   edited.
 - If the **line has ended**, nothing is replaced. The proxy logs a warning, and
   requests for that model go to another selected model, chosen as described under
-  [Model fallback](#model-fallback-middleware) even when `Fallback` is off. Run
-  `AiProxy models <provider>` to choose a new one.
+  [Model fallback](#model-fallback-middleware) even when `Fallback` is off. Choose a
+  new one in the [desktop app](gearbox-ui/README.md), or run
+  `AiProxy models <provider>`.
 - A model the provider refuses but still lists (for example one your organization
   blocks) is not treated as retired.
 
@@ -402,6 +403,18 @@ Re-selecting models removes any that no longer apply.
   "RefreshHours": 12   // 0 reads the lists only at startup
 }
 ```
+
+The desktop app also adds and removes models while the proxy runs. It uses these
+routes, which work whether or not the gearbox is enabled. The `POST` routes require
+`Content-Type: application/json` and return the new state.
+
+| Route                  | Body                                  | Purpose                               |
+| ---------------------- | ------------------------------------- | ------------------------------------- |
+| `GET /models/state`    |                                       | Models, selection, and replacements   |
+| `POST /models/refresh` | `{}`                                  | Read the providers' model lists again |
+| `POST /models/select`  | `{ "provider", "model", "selected" }` | Add or remove a model                 |
+| `POST /models/replace` | `{ "provider", "from", "to" }`        | Let another model answer for an id    |
+| `POST /models/forget`  | `{ "provider", "from" }`              | Stop accepting a replaced id          |
 
 #### Model fallback middleware
 
@@ -497,7 +510,8 @@ model ids in configuration to go stale. With a
 [`ModelPriorityHighToLow`](#configuration) configured the shifter is laid out like
 a real gearbox — the cap keeps the strongest models, and **gear 1 is the cheapest**
 with the top gear the most powerful; without one, the connected order is used
-as-is. Fill `Gears` in only when you want specific positions, ordering, or labels.
+as-is. Automatic gears follow the selected models while the proxy runs. Fill `Gears`
+in only when you want specific positions, ordering, or labels.
 
 - **Neutral** (`N`, the default) is a pass-through: the client's own model choice
   is honored. Any gear with an empty `Model` behaves the same way — handy for a
@@ -519,7 +533,8 @@ to `Selected` when the proxy restarts.
 
 Prefer a window over a browser tab? [gearbox-ui](gearbox-ui/README.md) is a small
 Rust/Tauri desktop shifter that drives the same two routes, with a pin-on-top
-button and number-key shortcuts.
+button and number-key shortcuts. It is also where you
+[choose models](#retired-models).
 
 Opt-in via `Gearbox.Enabled`:
 
@@ -572,7 +587,7 @@ feature down over a single bad id any more:
   no meaningful way to carry on without it.
 - **`ModelPriorityHighToLow`** is checked first, before any middleware, since the
   gearbox builds its automatic gears from it. Entries that match no connected
-  model are *removed from the order*; the rest still rank.
+  model are *ignored*; the rest still rank.
 
 #### Ideas for future middlewares
 

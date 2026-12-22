@@ -1,11 +1,13 @@
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
-//! Tiny desktop shifter for the AiProxy gearbox middleware.
+//! Tiny desktop companion for AiProxy: shifts gears and chooses models.
 //!
-//! The proxy already exposes the gearbox as a small HTTP surface:
+//! The proxy exposes both as small HTTP surfaces:
 //!
 //! * `GET  {base}/gearbox/state` — configured gears plus the engaged one
 //! * `POST {base}/gearbox/shift` — `{ "position": "3" }` engages a gear ("N" = Neutral)
+//! * `GET  {base}/models/state` — models, selection and replacements of every provider
+//! * `POST {base}/models/{refresh,select,replace,forget}` — change them
 //!
 //! This app is a thin, always-available client for that surface. All HTTP happens in Rust
 //! (not in the webview) so the page stays under a strict `default-src 'self'` CSP and no
@@ -16,11 +18,16 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use tauri::{Manager, State};
 
 /// Matches `ListenUrl` in the proxy's appsettings.json.
 const DEFAULT_BASE_URL: &str = "http://localhost:11434";
+
+/// Model calls may make the proxy ask every provider for its list first.
+const MODEL_LIST_TIMEOUT: Duration = Duration::from_secs(60);
 
 // ----------------------------------------------------------------------
 // Wire types (mirror GearboxEndpoint.BuildState)
@@ -51,6 +58,17 @@ fn neutral() -> String {
     "N".to_string()
 }
 
+impl GearboxState {
+    fn disabled() -> Self {
+        Self {
+            enabled: false,
+            selected: neutral(),
+            neutral: neutral(),
+            gears: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Settings {
@@ -65,7 +83,7 @@ impl Default for Settings {
     }
 }
 
-/// Error body returned by the proxy's gearbox endpoints on 4xx.
+/// Error body returned by the proxy's control endpoints on 4xx.
 #[derive(Debug, Deserialize)]
 struct ApiError {
     error: String,
@@ -135,7 +153,12 @@ async fn fetch_state(state: State<'_, AppState>) -> Result<GearboxState, String>
         .await
         .map_err(|e| unreachable_message(&url, &e))?;
 
-    read_state(response).await
+    // The proxy only maps the gearbox routes while the gearbox is enabled.
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(GearboxState::disabled());
+    }
+
+    read_json(response).await
 }
 
 #[tauri::command]
@@ -145,16 +168,87 @@ async fn shift(position: String, state: State<'_, AppState>) -> Result<GearboxSt
 
     let response = client
         .post(&url)
-        .json(&serde_json::json!({ "position": position }))
+        .json(&json!({ "position": position }))
         .send()
         .await
         .map_err(|e| unreachable_message(&url, &e))?;
 
-    read_state(response).await
+    read_json(response).await
 }
 
-/// Turns a response into either the gearbox state or the proxy's own error text.
-async fn read_state(response: reqwest::Response) -> Result<GearboxState, String> {
+/// The model state is only displayed, so it is handed to the page as it comes.
+#[tauri::command]
+async fn fetch_models(state: State<'_, AppState>) -> Result<Value, String> {
+    let client = state.http.clone();
+    let url = format!("{}/models/state", state.base_url());
+
+    let response = client
+        .get(&url)
+        .timeout(MODEL_LIST_TIMEOUT)
+        .send()
+        .await
+        .map_err(|e| unreachable_message(&url, &e))?;
+
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err("This proxy version cannot change models. Update AiProxy.".to_string());
+    }
+
+    read_json(response).await
+}
+
+#[tauri::command]
+async fn refresh_models(state: State<'_, AppState>) -> Result<Value, String> {
+    change_models(&state, "refresh", json!({})).await
+}
+
+#[tauri::command]
+async fn select_model(
+    provider: String,
+    model: String,
+    selected: bool,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let body = json!({ "provider": provider, "model": model, "selected": selected });
+    change_models(&state, "select", body).await
+}
+
+#[tauri::command]
+async fn replace_model(
+    provider: String,
+    from: String,
+    to: String,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let body = json!({ "provider": provider, "from": from, "to": to });
+    change_models(&state, "replace", body).await
+}
+
+#[tauri::command]
+async fn forget_model(
+    provider: String,
+    from: String,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    change_models(&state, "forget", json!({ "provider": provider, "from": from })).await
+}
+
+async fn change_models(state: &AppState, action: &str, body: Value) -> Result<Value, String> {
+    let client = state.http.clone();
+    let url = format!("{}/models/{action}", state.base_url());
+
+    let response = client
+        .post(&url)
+        .timeout(MODEL_LIST_TIMEOUT)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| unreachable_message(&url, &e))?;
+
+    read_json(response).await
+}
+
+/// Turns a response into either the expected body or the proxy's own error text.
+async fn read_json<T: DeserializeOwned>(response: reqwest::Response) -> Result<T, String> {
     let status = response.status();
     let body = response
         .text()
@@ -168,7 +262,7 @@ async fn read_state(response: reqwest::Response) -> Result<GearboxState, String>
         return Err(detail);
     }
 
-    serde_json::from_str::<GearboxState>(&body)
+    serde_json::from_str::<T>(&body)
         .map_err(|e| format!("Unexpected response from the proxy: {e}"))
 }
 
@@ -215,7 +309,12 @@ fn main() {
             load_settings,
             save_settings,
             fetch_state,
-            shift
+            shift,
+            fetch_models,
+            refresh_models,
+            select_model,
+            replace_model,
+            forget_model
         ])
         .run(tauri::generate_context!())
         .expect("failed to start the gearbox UI");

@@ -12,9 +12,9 @@ public static partial class RetiredModelError
     private static readonly HashSet<string> Codes = new(StringComparer.OrdinalIgnoreCase)
     {
         "model_not_supported",   // GitHub Copilot
+        "model_deprecated",      // GitHub Copilot
         "model_not_found",       // OpenAI and most compatible upstreams
         "model_decommissioned",  // Groq
-        "model_deprecated",
         "invalid_model"
     };
 

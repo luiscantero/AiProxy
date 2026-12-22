@@ -29,6 +29,7 @@ public sealed partial class GearboxMiddleware : IChatMiddleware, IStartupModelVa
     private readonly GearboxState _state;
     private readonly IEnumerable<IAuthProvider> _providers;
     private readonly ILogger<GearboxMiddleware> _logger;
+    private bool _gearsAreAutomatic;
 
     public GearboxMiddleware(
         IOptions<AiProxyOptions> options,
@@ -77,7 +78,8 @@ public sealed partial class GearboxMiddleware : IChatMiddleware, IStartupModelVa
             // Nothing configured: derive the shifter from what is actually connected. Auto gears
             // are built from the live catalog, so they can never reference a stale model id and
             // the loop below has nothing to prune.
-            PopulateAutoGears(gearbox, _options.Value.ModelPriorityHighToLow, providerModels);
+            _gearsAreAutomatic = true;
+            gearbox.Gears = BuildAutoGears(gearbox, _options.Value.ModelPriorityHighToLow, providerModels);
             LogAutoGears(_logger, gearbox.Gears.Count);
         }
 
@@ -127,7 +129,30 @@ public sealed partial class GearboxMiddleware : IChatMiddleware, IStartupModelVa
     }
 
     /// <summary>
-    /// Fills the shifter with one gear per connected model at positions "1".."N" (capped by
+    /// Lays automatic gears out again after the selected models changed. The engaged model stays
+    /// engaged even if its gear moved; if it is gone, the shifter returns to Neutral. Configured
+    /// gears are left alone.
+    /// </summary>
+    public void RebuildAutoGears(IReadOnlyList<ProviderResolver.ProviderModels> providerModels)
+    {
+        var gearbox = _options.Value.Gearbox;
+        if (!gearbox.Enabled || !_gearsAreAutomatic)
+        {
+            return;
+        }
+
+        var engaged = gearbox.Gears.FirstOrDefault(
+            g => string.Equals(g.Position, _state.Selected, StringComparison.OrdinalIgnoreCase))?.Model;
+        var gears = BuildAutoGears(gearbox, _options.Value.ModelPriorityHighToLow, providerModels);
+
+        // Neutral in between, so no request sees the old position on the new layout.
+        _state.Selected = GearboxState.Neutral;
+        gearbox.Gears = gears;
+        _state.Selected = gears.FirstOrDefault(g => g.Model == engaged)?.Position ?? GearboxState.Neutral;
+    }
+
+    /// <summary>
+    /// Builds one gear per connected model at positions "1".."N" (capped by
     /// <see cref="GearboxOptions.MaxAutoGears"/>). Each gear gets a short label derived from its
     /// model id (see <see cref="ModelPriority.DeriveLabel"/>) so the shifter stays readable; the
     /// full model id is still shown in the readout and the button tooltip.
@@ -139,7 +164,7 @@ public sealed partial class GearboxMiddleware : IChatMiddleware, IStartupModelVa
     /// of "cheapest", so the connected order is used as-is.
     /// </para>
     /// </summary>
-    private static void PopulateAutoGears(
+    private static List<GearOptions> BuildAutoGears(
         GearboxOptions gearbox,
         IReadOnlyList<string> priority,
         IReadOnlyList<ProviderResolver.ProviderModels> providerModels)
@@ -154,17 +179,14 @@ public sealed partial class GearboxMiddleware : IChatMiddleware, IStartupModelVa
             ? connected.Take(cap)
             : ModelPriority.Order(priority, connected).Take(cap).Reverse();
 
-        var position = 1;
-        foreach (var model in models)
-        {
-            gearbox.Gears.Add(new GearOptions
+        return models
+            .Select((model, index) => new GearOptions
             {
-                Position = position.ToString(),
+                Position = (index + 1).ToString(),
                 Label = ModelPriority.DeriveLabel(model),
                 Model = model
-            });
-            position++;
-        }
+            })
+            .ToList();
     }
 
     /// <summary>

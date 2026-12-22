@@ -25,10 +25,26 @@
       </div>
     </form>
 
+    <nav class="tabs" role="tablist">
+      <button id="tab-gears" class="tab" type="button" role="tab">Gears</button>
+      <button id="tab-models" class="tab" type="button" role="tab">Models<span id="badge" class="badge" hidden></span></button>
+    </nav>
+
     <div id="app"></div>
+
+    <div id="models" hidden>
+      <div id="attention"></div>
+      <div class="models-bar">
+        <input id="filter" class="input" type="search" spellcheck="false" placeholder="Filter models" aria-label="Filter models" />
+        <button id="refresh" class="save" type="button" title="Read the providers' model lists again">Refresh</button>
+      </div>
+      <div id="model-list"></div>
+    </div>
+
     <p class="foot" id="foot">connecting…</p>
   </main>
 
+  <script src="models.js"></script>
   <script src="main.js"></script>
 </body>
 </html>

@@ -25,6 +25,7 @@ public class ModelReplacementTests
 
     [Theory]
     [InlineData(400, """{"error":{"message":"The requested model is not supported.","code":"model_not_supported"}}""", true)]
+    [InlineData(400, """{"error":{"message":"The requested model \"x\" has been deprecated and is no longer available.","code":"model_deprecated"}}""", true)]
     [InlineData(404, """{"error":{"message":"The model `x` does not exist or you do not have access to it.","code":"model_not_found"}}""", true)]
     [InlineData(404, """{"type":"error","error":{"type":"not_found_error","message":"model: claude-opus-5"}}""", true)]
     [InlineData(400, """{"error":{"message":"foo/bar is not a valid model ID","code":400}}""", true)]
@@ -167,6 +168,94 @@ public class ModelReplacementTests
 
         (high!.Value.Model, high.Value.ReasoningEffort).Should().Be(("claude-opus-5.6", "high"));
         (max!.Value.Model, max.Value.ReasoningEffort).Should().Be(("claude-opus-5.6", null));
+    }
+
+    [Fact]
+    public async Task State_flags_a_retired_model_without_a_successor_until_the_user_replaces_it()
+    {
+        var proxy = await Proxy.CreateAsync(["gemini-3.6-flash", "gpt-5.6-sol"]);
+        proxy.Upstream.Models = ["gpt-5.6-sol", "claude-sonnet-6"];
+        await proxy.Replacements.RefreshAllAsync(Token);
+
+        var before = (await proxy.Replacements.GetStateAsync(Token)).Providers.Single();
+        before.Models.Select(m => (m.Id, m.Selected, m.Retired)).Should().Equal(
+            ("gemini-3.6-flash", true, true),
+            ("gpt-5.6-sol", true, false),
+            ("claude-sonnet-6", false, false));
+
+        await proxy.Replacements.ReplaceAsync("fake", "gemini-3.6-flash", "claude-sonnet-6", Token);
+
+        var after = (await proxy.Replacements.GetStateAsync(Token)).Providers.Single();
+        after.Models.Select(m => (m.Id, m.Selected, m.Retired)).Should().Equal(
+            ("claude-sonnet-6", true, false),
+            ("gpt-5.6-sol", true, false));
+        after.Replacements.Should().Equal(new ModelReplacement("gemini-3.6-flash", "claude-sonnet-6"));
+        (await proxy.ChatAsync("gemini-3.6-flash")).Should().Be("answer from claude-sonnet-6");
+
+        // Changing your mind redirects the same old id.
+        await proxy.Replacements.ReplaceAsync("fake", "gemini-3.6-flash", "gpt-5.6-sol", Token);
+        (await proxy.ChatAsync("gemini-3.6-flash")).Should().Be("answer from gpt-5.6-sol");
+    }
+
+    [Fact]
+    public async Task Deselecting_a_replacement_also_drops_the_old_id()
+    {
+        var proxy = await Proxy.CreateAsync(["claude-opus-5", "gpt-5.6-sol"]);
+        proxy.Upstream.Models = ["claude-opus-5.6", "gpt-5.6-sol"];
+        await proxy.Replacements.RefreshAllAsync(Token);
+
+        await proxy.Replacements.SelectAsync("fake", "claude-opus-5.6", selected: false, Token);
+
+        var state = (await proxy.Replacements.GetStateAsync(Token)).Providers.Single();
+        state.Replacements.Should().BeEmpty();
+        state.Models.Where(m => m.Selected).Select(m => m.Id).Should().Equal("gpt-5.6-sol");
+    }
+
+    [Fact]
+    public async Task Rejects_selections_that_would_break_the_proxy()
+    {
+        var proxy = await Proxy.CreateAsync(["gpt-5.6-sol"]);
+        var service = proxy.Replacements;
+
+        var changes = new Func<Task>[]
+        {
+            () => service.SelectAsync("fake", "gpt-5.6-sol", selected: false, Token),
+            () => service.SelectAsync("fake", "made-up", selected: true, Token),
+            () => service.ReplaceAsync("fake", "gpt-5.6-sol", "made-up", Token),
+            () => service.ReplaceAsync("fake", "never-selected", "gpt-5.6-sol", Token),
+            () => service.SelectAsync("nobody", "gpt-5.6-sol", selected: true, Token)
+        };
+
+        foreach (var change in changes)
+        {
+            await change.Should().ThrowAsync<ModelSelectionException>();
+        }
+        (await proxy.SelectedAsync()).Should().Equal("gpt-5.6-sol");
+    }
+
+    [Fact]
+    public async Task Automatic_gears_follow_the_selection_and_keep_the_engaged_model()
+    {
+        var proxy = await Proxy.CreateAsync(["claude-opus-5", "claude-sonnet-5"]);
+        proxy.Upstream.Models = ["claude-opus-5.6", "claude-sonnet-5", "claude-haiku-5"];
+        proxy.Options.ModelPriorityHighToLow = ["Opus", "Sonnet", "Haiku"];
+        proxy.Options.Gearbox.Enabled = true;
+        var gears = new GearboxState(Options.Create(proxy.Options));
+        var gearbox = new GearboxMiddleware(
+            Options.Create(proxy.Options), gears, [proxy.Provider], NullLogger<GearboxMiddleware>.Instance);
+        gearbox.ValidateModels(await ProviderResolver.ListAllAsync([proxy.Provider], Token));
+        proxy.Replacements.SelectionChanged += gearbox.RebuildAutoGears;
+        gears.Selected = "2";
+
+        await proxy.Replacements.RefreshAllAsync(Token);
+        await proxy.Replacements.SelectAsync("fake", "claude-haiku-5", selected: true, Token);
+
+        proxy.Options.Gearbox.Gears.Select(g => g.Model)
+            .Should().Equal("claude-haiku-5", "claude-sonnet-5", "claude-opus-5.6");
+        gears.Selected.Should().Be("3");
+
+        await proxy.Replacements.SelectAsync("fake", "claude-opus-5.6", selected: false, Token);
+        gears.IsNeutral.Should().BeTrue();
     }
 
     private sealed class Proxy

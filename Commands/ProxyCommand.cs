@@ -65,17 +65,16 @@ public static class ProxyCommand
 
         var startupWarnings = new List<string>();
 
-        // The shared priority order is pruned first: the gearbox lays its automatic gears out
-        // along it, so an entry naming nothing must be gone before the middlewares validate.
+        // Checked on a copy: an entry that names nothing now may name a model selected later.
         var unrankable = ModelPriority.Prune(
-            optionsAtBuild.ModelPriorityHighToLow,
+            [.. optionsAtBuild.ModelPriorityHighToLow],
             byProvider.SelectMany(pm => pm.Models).ToList());
 
         if (unrankable.Count > 0)
         {
             startupWarnings.Add(
                 $"ModelPriorityHighToLow: {string.Join(", ", unrankable)} " +
-                "(matches no connected model; removed from the order)");
+                "(matches no connected model; ignored)");
         }
 
         foreach (var middleware in app.Services.GetServices<IChatMiddleware>().OfType<IStartupModelValidator>())
@@ -83,8 +82,18 @@ public static class ProxyCommand
             startupWarnings.AddRange(middleware.ValidateModels(byProvider));
         }
 
+        // Model selection, used by the desktop UI. Independent of the gearbox.
+        app.MapGet("/models/state", ModelSelectionEndpoint.GetState);
+        app.MapPost("/models/refresh", ModelSelectionEndpoint.Refresh);
+        app.MapPost("/models/select", ModelSelectionEndpoint.Select);
+        app.MapPost("/models/replace", ModelSelectionEndpoint.Replace);
+        app.MapPost("/models/forget", ModelSelectionEndpoint.Forget);
+
         if (optionsAtBuild.Gearbox.Enabled)
         {
+            app.Services.GetRequiredService<ModelReplacementService>().SelectionChanged +=
+                app.Services.GetServices<IChatMiddleware>().OfType<GearboxMiddleware>().Single().RebuildAutoGears;
+
             // Gearbox control surface: a browser UI plus its tiny state/shift API.
             app.MapGet("/gearbox", GearboxEndpoint.Page);
             app.MapGet("/gearbox/state", GearboxEndpoint.GetState);

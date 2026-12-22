@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using AiProxy.Auth;
+using AiProxy.Proxy;
 using AiProxy.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -38,6 +39,11 @@ public sealed partial class ModelReplacementService
 
     /// <summary>The last catalog read from a provider, plus the error if the latest read failed.</summary>
     public sealed record CatalogSnapshot(ModelCatalog? Catalog, string? Error, DateTimeOffset FetchedAt);
+
+    /// <summary>
+    /// Raised after the selected models changed, with the new selection of every provider.
+    /// </summary>
+    public event Action<IReadOnlyList<ProviderResolver.ProviderModels>>? SelectionChanged;
 
     /// <summary>
     /// Re-reads every connected provider's catalog, refreshes the stored model metadata, and
@@ -138,6 +144,175 @@ public sealed partial class ModelReplacementService
         }
     }
 
+    /// <summary>Describes the models of every connected provider, reading a catalog only if it never was.</summary>
+    public async Task<ModelSelectionState> GetStateAsync(CancellationToken cancellationToken)
+    {
+        var result = new List<ProviderSelection>();
+        foreach (var provider in _providers)
+        {
+            if (!_snapshots.TryGetValue(provider.Name, out var snapshot))
+            {
+                await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    snapshot = await GetSnapshotAsync(provider, TimeSpan.MaxValue, cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _gate.Release();
+                }
+            }
+
+            var selected = await provider.GetSelectedModelsAsync(cancellationToken).ConfigureAwait(false);
+            if (selected.Count == 0 && snapshot.Catalog is null)
+            {
+                // Configured but never connected.
+                continue;
+            }
+
+            var known = await provider.GetModelInfosAsync(cancellationToken).ConfigureAwait(false);
+            var replacements = await provider.GetReplacementsAsync(cancellationToken).ConfigureAwait(false);
+            var available = snapshot.Catalog?.Models ?? new Dictionary<string, ModelInfo>();
+
+            var models = selected.Concat(available.Keys.Except(selected).Order(StringComparer.OrdinalIgnoreCase))
+                .Select(id =>
+                {
+                    var info = available.GetValueOrDefault(id) ?? known.GetValueOrDefault(id);
+                    return new SelectableModel(
+                        id,
+                        info?.Name,
+                        info?.MaxContextWindowTokens,
+                        selected.Contains(id),
+                        IsRetired(id, known, snapshot.Catalog));
+                })
+                .ToList();
+
+            result.Add(new ProviderSelection(
+                provider.Name,
+                snapshot.Error,
+                models,
+                ModelReplacements.Prune(replacements, selected)
+                    .Select(r => new ModelReplacement(r.Key, r.Value))
+                    .OrderBy(r => r.From, StringComparer.OrdinalIgnoreCase)
+                    .ToList()));
+        }
+
+        return new ModelSelectionState(_options.Value.ModelReplacement.Enabled, result);
+    }
+
+    /// <summary>Adds a model to the selection or removes it.</summary>
+    public Task SelectAsync(string providerName, string model, bool selected, CancellationToken cancellationToken) =>
+        ChangeSelectionAsync(providerName, (state, catalog) =>
+        {
+            if (!selected)
+            {
+                var remaining = state.SelectedModels.Where(m => m != model).ToList();
+                if (remaining.Count == 0)
+                {
+                    throw new ModelSelectionException("At least one model has to stay selected.");
+                }
+
+                return state with
+                {
+                    SelectedModels = remaining,
+                    Replacements = ModelReplacements.Prune(state.Replacements, remaining)
+                };
+            }
+
+            RequireAvailable(catalog, model);
+            var added = state.SelectedModels.Append(model).Distinct().ToList();
+            return state with
+            {
+                SelectedModels = added,
+                Replacements = ModelReplacements.Prune(state.Replacements, added)
+            };
+        }, cancellationToken);
+
+    /// <summary>
+    /// Lets <paramref name="to"/> answer for <paramref name="from"/>, which is either a selected
+    /// model or an id that was replaced before.
+    /// </summary>
+    public async Task ReplaceAsync(string providerName, string from, string to, CancellationToken cancellationToken)
+    {
+        var provider = await ChangeSelectionAsync(providerName, (state, catalog) =>
+        {
+            RequireAvailable(catalog, to);
+            if (from == to || (!state.SelectedModels.Contains(from) && !state.Replacements.ContainsKey(from)))
+            {
+                throw new ModelSelectionException($"'{from}' cannot be replaced with '{to}'.");
+            }
+
+            return ModelReplacements.Replace(state, from, to);
+        }, cancellationToken, (from, to)).ConfigureAwait(false);
+
+        LogReplacedByUser(_logger, from, provider.Name, to);
+    }
+
+    /// <summary>Stops accepting an id that was replaced.</summary>
+    public Task ForgetAsync(string providerName, string from, CancellationToken cancellationToken) =>
+        ChangeSelectionAsync(providerName, (state, _) => state with
+        {
+            Replacements = state.Replacements.Where(r => r.Key != from).ToDictionary(r => r.Key, r => r.Value)
+        }, cancellationToken);
+
+    private async Task<IAuthProvider> ChangeSelectionAsync(
+        string providerName,
+        Func<AuthState, ModelCatalog?, AuthState> change,
+        CancellationToken cancellationToken,
+        (string From, string To)? replacement = null)
+    {
+        var provider = _providers.FirstOrDefault(
+            p => string.Equals(p.Name, providerName, StringComparison.OrdinalIgnoreCase))
+            ?? throw new ModelSelectionException($"Unknown provider '{providerName}'.");
+
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var catalog = (await GetSnapshotAsync(provider, TimeSpan.MaxValue, cancellationToken).ConfigureAwait(false)).Catalog;
+            await provider.UpdateModelsAsync(state =>
+            {
+                var changed = change(state, catalog);
+                return catalog is null ? changed : ModelReplacements.WithCatalog(changed, catalog);
+            }, cancellationToken).ConfigureAwait(false);
+
+            if (replacement is var (from, to))
+            {
+                await ApplyToConfigurationAsync(provider, from, to, cancellationToken).ConfigureAwait(false);
+            }
+
+            await NotifySelectionChangedAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        return provider;
+    }
+
+    private static void RequireAvailable(ModelCatalog? catalog, string model)
+    {
+        if (catalog?.Models.ContainsKey(model) != true)
+        {
+            throw new ModelSelectionException($"The provider does not offer '{model}'.");
+        }
+    }
+
+    /// <summary>
+    /// Only a model the upstream used to list can have been retired. Some upstreams serve ids they
+    /// never list (custom deployments), and those must be left alone.
+    /// </summary>
+    private static bool IsRetired(string model, IReadOnlyDictionary<string, ModelInfo> known, ModelCatalog? catalog) =>
+        catalog is not null && known.ContainsKey(model) && !catalog.ListedIds.Contains(model);
+
+    private async Task NotifySelectionChangedAsync(CancellationToken cancellationToken)
+    {
+        if (SelectionChanged is { } handler)
+        {
+            handler(await ProviderResolver.ListAllAsync(_providers, cancellationToken).ConfigureAwait(false));
+        }
+    }
+
     private async Task RefreshAsync(IAuthProvider provider, CancellationToken cancellationToken)
     {
         var selected = await provider.GetSelectedModelsAsync(cancellationToken).ConfigureAwait(false);
@@ -155,10 +330,8 @@ public sealed partial class ModelReplacementService
         var replacements = new List<(string From, string To)>();
         if (_options.Value.ModelReplacement.Enabled)
         {
-            // Only a model the upstream used to list can have been retired. Some upstreams serve
-            // ids they never list (custom deployments), and those must be left alone.
             var known = await provider.GetModelInfosAsync(cancellationToken).ConfigureAwait(false);
-            foreach (var model in selected.Where(m => known.ContainsKey(m) && !catalog.ListedIds.Contains(m)))
+            foreach (var model in selected.Where(m => IsRetired(m, known, catalog)))
             {
                 if (ModelSuccessor.Find(model, catalog.Models.Keys) is { } successor)
                 {
@@ -229,6 +402,11 @@ public sealed partial class ModelReplacementService
             await ApplyToConfigurationAsync(provider, from, to, cancellationToken).ConfigureAwait(false);
             LogReplaced(_logger, from, provider.Name, to);
         }
+
+        if (replacements.Count > 0)
+        {
+            await NotifySelectionChangedAsync(cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private async Task ApplyToConfigurationAsync(
@@ -257,9 +435,14 @@ public sealed partial class ModelReplacementService
     private static partial void LogReplaced(ILogger logger, string model, string provider, string successor);
 
     [LoggerMessage(
+        Level = LogLevel.Information,
+        Message = "Model {Model} of {Provider} is now answered by {Successor}.")]
+    private static partial void LogReplacedByUser(ILogger logger, string model, string provider, string successor);
+
+    [LoggerMessage(
         Level = LogLevel.Warning,
         Message = "Model {Model} is no longer offered by {Provider} and has no newer version; " +
-                  "run 'AiProxy models {Provider}' to choose another one.")]
+                  "choose another one in the desktop UI or with 'AiProxy models {Provider}'.")]
     private static partial void LogNoSuccessor(ILogger logger, string model, string provider);
 
     [LoggerMessage(

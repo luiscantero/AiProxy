@@ -1,10 +1,13 @@
-const { invoke } = window.__TAURI__.core;
 const { getCurrentWindow } = window.__TAURI__.window;
 
 const NEUTRAL = "N";
 const POLL_MS = 5000;
 
 const app = document.getElementById("app");
+const tabs = {
+  gears: document.getElementById("tab-gears"),
+  models: document.getElementById("tab-models")
+};
 const foot = document.getElementById("foot");
 const dot = document.getElementById("dot");
 const pinButton = document.getElementById("pin");
@@ -16,8 +19,12 @@ let current = null;
 let busy = false;
 let pinned = false;
 let errored = false;
+let view = null;
 
-const READY_MESSAGE = "Shift a gear to re-route every request to that model.";
+const READY_MESSAGES = {
+  gears: "Shift a gear to re-route every request to that model.",
+  models: "Checked models are offered to your editor."
+};
 
 // ----------------------------------------------------------------------
 // Rendering
@@ -27,6 +34,17 @@ function say(message, isError = false) {
   foot.textContent = message;
   foot.className = isError ? "foot err" : "foot";
   errored = isError;
+}
+
+function show(name) {
+  view = name;
+  app.hidden = name !== "gears";
+  Models.panel.hidden = name !== "models";
+  for (const [key, tab] of Object.entries(tabs)) {
+    tab.classList.toggle("on", key === name);
+    tab.setAttribute("aria-selected", String(key === name));
+  }
+  say(READY_MESSAGES[name]);
 }
 
 function online(isOnline) {
@@ -142,10 +160,13 @@ async function refresh(quiet = false) {
   if (busy) return;
   try {
     render(await invoke("fetch_state"));
+    await Models.load();
+    // Open on whatever needs the user: a retired model, or models when there are no gears.
+    if (!view) show(Models.needsAttention() || !current.enabled ? "models" : "gears");
     online(true);
     // A quiet poll leaves the footer alone, except when it is still showing a stale
     // error from a previous failure — the proxy is clearly back now.
-    if (!quiet || errored) say(READY_MESSAGE);
+    if (!quiet || errored) say(READY_MESSAGES[view]);
   } catch (e) {
     online(false);
     say(String(e), true);
@@ -172,6 +193,9 @@ async function shift(position) {
 // ----------------------------------------------------------------------
 // Chrome
 // ----------------------------------------------------------------------
+
+tabs.gears.addEventListener("click", () => show("gears"));
+tabs.models.addEventListener("click", () => show("models"));
 
 pinButton.addEventListener("click", async () => {
   pinned = !pinned;
@@ -201,7 +225,7 @@ settingsForm.addEventListener("submit", async event => {
 // Number keys engage a gear, N returns to Neutral. Unknown positions are ignored rather than
 // sent to the proxy just to come back as a 404.
 document.addEventListener("keydown", event => {
-  if (event.target === baseUrlInput || !current?.enabled) return;
+  if (view !== "gears" || event.target === baseUrlInput || !current?.enabled) return;
   const key = event.key.toUpperCase();
   const known = key === NEUTRAL
     || (current.gears ?? []).some(g => g.position.toUpperCase() === key);
