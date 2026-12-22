@@ -8,6 +8,8 @@ const tabs = {
   gears: document.getElementById("tab-gears"),
   models: document.getElementById("tab-models")
 };
+const host = document.getElementById("host");
+const takeOver = document.getElementById("take-over");
 const foot = document.getElementById("foot");
 const dot = document.getElementById("dot");
 const pinButton = document.getElementById("pin");
@@ -20,6 +22,8 @@ let busy = false;
 let pinned = false;
 let errored = false;
 let view = null;
+/** Where the proxy is and whether this app runs it: { url, hosting, local }. */
+let proxy = null;
 
 const READY_MESSAGES = {
   gears: "Shift a gear to re-route every request to that model.",
@@ -94,6 +98,10 @@ function render(state) {
   }
 
   const gears = state.gears ?? [];
+  if (gears.length === 0) {
+    notice(["No models yet.", document.createElement("br"), "Choose some on the Models tab."]);
+    return;
+  }
   const selected = state.selected ?? NEUTRAL;
   const isNeutral = selected.toUpperCase() === (state.neutral ?? NEUTRAL).toUpperCase();
   const active = gears.find(g => g.position.toLowerCase() === selected.toLowerCase());
@@ -156,20 +164,45 @@ function render(state) {
 // Proxy calls
 // ----------------------------------------------------------------------
 
+/** Runs the proxy in this app, unless one is already running at the address. */
+async function ensureProxy() {
+  try {
+    proxy = await invoke("ensure_proxy");
+  } catch (e) {
+    proxy = null;
+    online(false);
+    say(String(e), true);
+  }
+  showHost(proxy !== null);
+}
+
+function showHost(reachable) {
+  host.textContent = !proxy ? ""
+    : !reachable ? `The proxy at ${proxy.url} is not running.`
+    : proxy.hosting ? `This app runs the proxy at ${proxy.url}. Closing it stops the proxy.`
+    : `Connected to the proxy at ${proxy.url}.`;
+}
+
 async function refresh(quiet = false) {
   if (busy) return;
   try {
     render(await invoke("fetch_state"));
     await Models.load();
     // Open on whatever needs the user: a retired model, or models when there are no gears.
-    if (!view) show(Models.needsAttention() || !current.enabled ? "models" : "gears");
+    const noGears = !current.enabled || current.gears.length === 0;
+    if (!view) show(Models.needsAttention() || noGears ? "models" : "gears");
     online(true);
+    showHost(true);
+    takeOver.hidden = true;
     // A quiet poll leaves the footer alone, except when it is still showing a stale
     // error from a previous failure — the proxy is clearly back now.
     if (!quiet || errored) say(READY_MESSAGES[view]);
   } catch (e) {
     online(false);
     say(String(e), true);
+    // The proxy this app was connected to is gone, for example because its console was closed.
+    showHost(false);
+    takeOver.hidden = proxy !== null && !proxy.local;
   }
 }
 
@@ -194,6 +227,11 @@ async function shift(position) {
 // Chrome
 // ----------------------------------------------------------------------
 
+takeOver.addEventListener("click", async () => {
+  await ensureProxy();
+  if (proxy) await refresh();
+});
+
 tabs.gears.addEventListener("click", () => show("gears"));
 tabs.models.addEventListener("click", () => show("models"));
 
@@ -216,7 +254,8 @@ settingsForm.addEventListener("submit", async event => {
     baseUrlInput.value = saved.baseUrl;
     settingsForm.hidden = true;
     settingsToggle.classList.remove("on");
-    await refresh();
+    await ensureProxy();
+    if (proxy) await refresh();
   } catch (e) {
     say(String(e), true);
   }
@@ -235,7 +274,9 @@ document.addEventListener("keydown", event => {
 async function start() {
   const settings = await invoke("load_settings");
   baseUrlInput.value = settings.baseUrl;
-  await refresh();
+  await ensureProxy();
+  if (proxy) await refresh();
+  else takeOver.hidden = false;
   setInterval(() => refresh(true), POLL_MS);
 }
 

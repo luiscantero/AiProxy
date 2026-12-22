@@ -1,0 +1,15 @@
+[package]
+name = "aiproxy-cli"
+version = "1.0.0"
+description = "AiProxy on the command line"
+edition = "2024"
+license = "MIT"
+
+[[bin]]
+name = "AiProxy"
+path = "src/main.rs"
+
+[dependencies]
+aiproxy-core = { path = "../core" }
+rpassword = "7"
+tokio.workspace = true

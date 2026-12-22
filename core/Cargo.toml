@@ -1,0 +1,25 @@
+[package]
+name = "aiproxy-core"
+version = "1.0.0"
+description = "The AiProxy engine, shared by the command line and the desktop app"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+ab_glyph = "0.2"
+async-stream = "0.3"
+async-trait = "0.1"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["now", "serde", "std"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+log = { version = "0.4", features = ["std"] }
+png = "0.18"
+regex = { version = "1", default-features = false, features = ["perf", "std", "unicode-case", "unicode-perl"] }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Console"] }

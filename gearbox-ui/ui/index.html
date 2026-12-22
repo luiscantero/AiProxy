@@ -12,15 +12,18 @@
       <span>Model Shift</span>
       <div class="tools">
         <button id="pin" class="tool" type="button" title="Keep on top">PIN</button>
-        <button id="settings-toggle" class="tool" type="button" title="Proxy address">URL</button>
+        <button id="settings-toggle" class="tool" type="button" title="Address of the proxy">URL</button>
         <span id="dot" class="dot"></span>
       </div>
     </header>
 
+    <p id="host" class="host"></p>
+    <button id="take-over" class="save take-over" type="button" hidden>Start the proxy here</button>
+
     <form id="settings" class="settings" hidden>
       <label class="settings-label" for="base-url">Proxy address</label>
       <div class="settings-row">
-        <input id="base-url" class="input" type="text" spellcheck="false" placeholder="http://localhost:11434" />
+        <input id="base-url" class="input" type="text" spellcheck="false" placeholder="from appsettings.json" />
         <button class="save" type="submit">Save</button>
       </div>
     </form>

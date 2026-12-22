@@ -1,7 +1,3 @@
-bin/
-obj/
+target/
 publish/
-*.user
-.vs/
-out/
 *.log

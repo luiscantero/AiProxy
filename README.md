@@ -33,19 +33,52 @@ editors, or scripts at `http://localhost:11434` and bring your own AI models.
   you have connected. *Ride out a provider outage by failing over from one vendor
   to another mid-request — with no model ids to maintain.*
 - **Gearbox / model shifter** — Bind models to gear positions and shift the whole
-  proxy onto one from a small browser UI. *Flip every request between Sonnet, Opus,
+  proxy onto one from the desktop app or a browser. *Flip every request between Sonnet, Opus,
   Sol, or Neutral with a click — no editor round-trip.*
-- **Extensible by design** — Drop in your own ASP.NET-style middleware to
+- **Command line or desktop app** — Run it in a console, or let the
+  [desktop app](gearbox-ui/README.md) run it. *Both use the same engine, and the
+  app takes control of a proxy that is already running.*
+- **Extensible by design** — Drop in your own middleware to
   transform requests and responses. *Add custom logging, redaction, or prompt
   rewriting in a few lines.*
 
 ## Requirements
 
-- **.NET 10 SDK** — the project targets `net10.0`.
+- **Rust** (stable) to build it, with the MSVC C++ build tools — see
+  [Prerequisites](gearbox-ui/README.md#prerequisites). Nothing is needed to run it.
 - **Windows** — auth state is encrypted at rest with Windows DPAPI (see
-  [Storage/DpapiTokenStore.cs](Storage/DpapiTokenStore.cs)).
+  [core/src/auth/store.rs](core/src/auth/store.rs)).
 - **A GitHub Copilot subscription** for the `copilot` provider, and/or an API
   key for any OpenAI-compatible provider you connect.
+
+## Build
+
+```pwsh
+.\publish.ps1
+```
+
+This writes `AiProxy.exe` (the command line), `AiProxy Gearbox.exe` (the desktop app), and
+`appsettings.json` to `publish\`. During development, `cargo run` starts the command line and
+`cargo test` runs the tests. Both leave the desktop app out; add `--workspace` to include it.
+
+The code is split into three crates:
+
+| Path | What |
+| --- | --- |
+| [core/](core) | the proxy itself, as a library |
+| [cli/](cli) | `AiProxy.exe`: commands and console output |
+| [gearbox-ui/](gearbox-ui) | the desktop app |
+
+## Two ways to run it
+
+Only one proxy can listen at an address, so the two programs share:
+
+- **Desktop app first:** it runs the proxy until you close it. Starting the command line then
+  tells you that AiProxy is already running.
+- **Command line first:** the app connects to it and controls it. If you close the console, the
+  app offers to run the proxy itself.
+
+Both use the same login and model selection, stored in `%APPDATA%\AiProxy`.
 
 ## Commands
 
@@ -60,27 +93,31 @@ AiProxy help                  Show usage.
 Typical first-run flow:
 
 ```pwsh
-dotnet run -- connect      # GitHub device-flow login + pick the models you want
-dotnet run                 # start the proxy on ListenUrl
+AiProxy connect      # GitHub device-flow login + pick the models you want
+AiProxy              # start the proxy on ListenUrl
 ```
 
 To sign out and delete the stored token:
 
 ```pwsh
-dotnet run -- logout
+AiProxy logout
 ```
 
 To change which models a connected provider exposes without re-authenticating,
 re-run just the model picker:
 
 ```pwsh
-dotnet run -- models           # re-select Copilot models
-dotnet run -- models openrouter # re-select models for another provider
+AiProxy models             # re-select Copilot models
+AiProxy models openrouter  # re-select models for another provider
 ```
 
 ## Configuration
 
-Edit [appsettings.json](appsettings.json) (or `appsettings.Development.json`).
+Edit [appsettings.json](appsettings.json). The first one found is used: next to the program, in
+the current directory, or in `%APPDATA%\AiProxy`. Without one, built-in defaults apply, which are
+the contents of this file. Comments and trailing commas are allowed. Environment variables override
+it, for example `Gearbox__Enabled=false` or `Logging__LogLevel__Default=Debug`.
+
 Every setting is described by [appsettings.schema.json](appsettings.schema.json),
 which is wired up in [.vscode/settings.json](.vscode/settings.json) — so VS Code
 gives you completion, inline documentation, and squiggles on typos or invalid
@@ -88,9 +125,6 @@ values while you edit.
 
 - `ListenUrl` — address the proxy binds to. Default `http://localhost:11434`
   (the Ollama port, so Ollama-aware tools work out of the box).
-- `ProxyApiKey` — optional. If set, clients must send it as a bearer token.
-  It can also be supplied as an environment variable instead of being stored in
-  the file.
 - `Copilot:ClientId` / `Copilot:UpstreamBaseUrl` — Copilot device-flow client
   and upstream API base. The defaults work for normal Copilot accounts.
 - `Apis:Ollama` / `Apis:OpenAi` — toggle which API surfaces are exposed.
@@ -169,18 +203,17 @@ Models from every connected provider are merged into the same `/v1/models` and
 requested model id.
 
 Auth state (GitHub OAuth token, Copilot bearer, API keys, selected models) is
-stored locally and encrypted with Windows DPAPI — see [Storage/DpapiTokenStore.cs](Storage/DpapiTokenStore.cs).
+stored locally and encrypted with Windows DPAPI — see [core/src/auth/store.rs](core/src/auth/store.rs).
 
 ## Chat middleware pipeline
 
-Chat requests flow through a middleware pipeline modeled on
-[ASP.NET Core middleware](https://learn.microsoft.com/aspnet/core/fundamentals/middleware/).
+Chat requests flow through a middleware pipeline.
 Both the OpenAI (`/v1/chat/completions`) and Ollama (`/api/chat`) endpoints are
 thin adapters: they translate the incoming wire format into a normalized,
 OpenAI-shaped request, run it through the pipeline, then serialize the
 normalized response back into the client's format. All cross-cutting logic
 (logging, prompt/response transforms) lives in middlewares — see the
-[Pipeline/](Pipeline) folder.
+[core/src/pipeline/](core/src/pipeline) folder.
 
 A middleware can transform the request on the way **in** (before it reaches
 GitHub Copilot) and the response on the way **back** (before it reaches the
@@ -188,107 +221,80 @@ client). This makes it possible to, for example, compress prompt tokens before
 they are sent upstream and decompress the response on the way back.
 
 ```text
-client → [middleware A] → [middleware B] → UpstreamChatInvoker → Copilot
-client ← [middleware A] ← [middleware B] ← UpstreamChatInvoker ← Copilot
+client → [middleware A] → [middleware B] → UpstreamInvoker → Copilot
+client ← [middleware A] ← [middleware B] ← UpstreamInvoker ← Copilot
 ```
 
-Middlewares run in registration order: the first registered is outermost, so
+Middlewares run in the order they are listed: the first is outermost, so
 request transforms apply outer→inner and response transforms inner→outer.
 
 ### Writing a middleware
 
-Implement [IChatMiddleware](Pipeline/IChatMiddleware.cs). The context exposes the
-mutable OpenAI-shaped `UpstreamRequest` (a `JsonObject`) and the normalized
-`ResponseChunks` stream:
+Implement [ChatMiddleware](core/src/pipeline/mod.rs). The context holds the OpenAI-shaped
+`request`, which you can change, and after `next` the response as a stream of `chunks`:
 
-```csharp
-public sealed class TokenCompressionMiddleware : IChatMiddleware
-{
-    public async Task InvokeAsync(ChatPipelineContext ctx, ChatMiddlewareDelegate next)
-    {
-        // On the way IN: rewrite the prompt before it is sent to Copilot.
-        if (ctx.UpstreamRequest["messages"] is JsonArray messages)
-        {
-            foreach (var msg in messages)
-                msg!["content"] = Compress(msg["content"]!.GetValue<string>());
-        }
+```rust
+pub struct TokenCompression;
 
-        await next(ctx);
-
-        // On the way BACK: wrap the response stream to transform it before the
-        // client sees it (e.g. decompress streamed content).
-        ctx.ResponseChunks = DecompressAsync(ctx.ResponseChunks);
+#[async_trait]
+impl ChatMiddleware for TokenCompression {
+    fn name(&self) -> &'static str {
+        "TokenCompression"
     }
 
-    private static string Compress(string text) => /* ... */ text;
-
-    private static async IAsyncEnumerable<ChatResponseChunk> DecompressAsync(
-        IAsyncEnumerable<ChatResponseChunk> source)
-    {
-        await foreach (var chunk in source)
-        {
-            if (chunk.ContentDelta is { } content)
-                chunk.ContentDelta = Decompress(content);
-            yield return chunk;
-        }
+    fn description(&self) -> String {
+        "Compresses prompts and expands the answers.".into()
     }
 
-    private static string Decompress(string text) => /* ... */ text;
+    async fn invoke(&self, context: &mut ChatContext, next: Next<'_>) -> Result<(), ProxyError> {
+        // On the way in: rewrite the texts before they are sent upstream.
+        for (_role, text) in context.texts_mut() {
+            *text = compress(text);
+        }
+
+        next.run(context).await?;
+
+        // On the way back: wrap the response before the client sees it.
+        let chunks = std::mem::replace(&mut context.chunks, chunks(vec![]));
+        context.chunks = Box::pin(chunks.map_ok(|mut chunk| {
+            chunk.content = chunk.content.map(|text| expand(&text));
+            chunk
+        }));
+        Ok(())
+    }
 }
 ```
 
-Because the response is an `IAsyncEnumerable<ChatResponseChunk>`, an outbound
-transform can also buffer content across streaming chunks if it needs more than
-a single delta at a time.
+The response is a stream, so a middleware can also collect several chunks if it needs more than
+one at a time; [Caveman](core/src/pipeline/middlewares/caveman.rs) does. `next` can run more than
+once, which is how [ModelFallback](core/src/pipeline/middlewares/model_fallback.rs) retries.
 
 ### Registering a middleware
 
-Add it to the pipeline in `ServiceRegistration.Configure`
-([Commands/ProxyCommand.cs](Commands/ProxyCommand.cs)). The shipped
-[LoggingChatMiddleware](Pipeline/Middlewares/LoggingChatMiddleware.cs) is a
-reference example that logs each request and the streamed response:
-
-```csharp
-services.AddSingleton<UpstreamChatInvoker>();
-
-// Registration order = execution order (outermost first).
-services.AddSingleton<IChatMiddleware, LoggingChatMiddleware>();
-services.AddSingleton<IChatMiddleware, CacheAlignerMiddleware>();
-services.AddSingleton<IChatMiddleware, JsonCrusherMiddleware>();
-services.AddSingleton<IChatMiddleware, LogCompressorMiddleware>();
-services.AddSingleton<IChatMiddleware, CavemanMiddleware>();
-services.AddSingleton<IChatMiddleware, PixelPressMiddleware>();
-services.AddSingleton<IChatMiddleware, TokenCompressionMiddleware>(); // your middleware
-
-// ModelFallback and ModelRetirement stay innermost so each retry re-sends the already-transformed
-// request; register your own middleware before it (above) unless it must wrap
-// the upstream call directly.
-services.AddSingleton<IChatMiddleware, ModelFallbackMiddleware>();
-services.AddSingleton<IChatMiddleware, ModelRetirementMiddleware>();
-
-services.AddSingleton<ChatPipeline>();
-```
+Add it to the list in `App::with_store` ([core/src/server/mod.rs](core/src/server/mod.rs)),
+outermost first. Put it before `ModelFallback` and `ModelRetirement`, unless it has to wrap every
+single upstream call: those two stay innermost, so a retry re-sends the already changed request.
+[Logging](core/src/pipeline/middlewares/logging.rs) is a small example that watches the response.
 
 ### Built-in token-saving middlewares
 
 The pipeline ships with a set of inbound transforms inspired by
 [Headroom](https://github.com/chopratejas/headroom). Each one shrinks the prompt
-**before** it is sent to GitHub Copilot, and each is **fail-open**: any
-unexpected error is logged at debug level and the original request is forwarded
-unchanged, so a middleware can never break a request.
+**before** it is sent to GitHub Copilot, and each is **fail-open**: if it cannot
+do its work, the original request is forwarded unchanged.
 
-| Middleware                                                                 | What it does                                                                                                                                                                                                                                                                                                                                                                              |
-| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [CacheAlignerMiddleware](Pipeline/Middlewares/CacheAlignerMiddleware.cs)   | Stabilizes the cacheable **system-prompt prefix**. Volatile tokens (dates, ISO timestamps, UUIDs, epoch seconds) in the system message cause a provider KV-cache miss on every call; they are rewritten to fixed placeholders (`<DATE>`, `<TIMESTAMP>`, `<UUID>`, `<EPOCH>`) so the prefix stays byte-stable. Only system messages are touched.                                           |
-| [JsonCrusherMiddleware](Pipeline/Middlewares/JsonCrusherMiddleware.cs)     | Losslessly **minifies embedded JSON** (tool outputs, API responses, DB rows) found inside message content. It locates balanced JSON spans, re-serializes them compactly, and only replaces a span when the result is strictly shorter. No keys, nulls, or values are dropped.                                                                                                             |
-| [LogCompressorMiddleware](Pipeline/Middlewares/LogCompressorMiddleware.cs) | **Squashes log blocks.** When content looks like logs, it collapses consecutive duplicate lines (ignoring volatile timestamps) and thins long runs of low-severity `TRACE`/`DEBUG`/`INFO` lines, while always preserving `WARN`/`ERROR`/`FATAL`/`CRITICAL` lines and stack traces.                                                                                                        |
-| [CavemanMiddleware](Pipeline/Middlewares/CavemanMiddleware.cs)             | **LLM-driven natural-language compression** (opt-in). Delegates [caveman compression](https://github.com/wilpel/caveman-compression) to a configured model (typically a local Ollama) to strip grammar/filler from prompt content while preserving facts, then optionally expands caveman replies back to fluent prose. See [Caveman compression](#caveman-compression-middleware) below. |
-| [ModelRetirementMiddleware](Pipeline/Middlewares/ModelRetirementMiddleware.cs) | **Retired model replacement** (on by default). When the provider no longer has the requested model, re-sends the request to the newest version of the same model line and makes the swap permanent. See [Retired models](#retired-models) below. |
-| [ModelFallbackMiddleware](Pipeline/Middlewares/ModelFallbackMiddleware.cs) | **Model fallback / failover** (opt-in). When a model is unavailable (provider outage, rate limit, transient `5xx`), it transparently retries the request against an alternative model — chosen automatically from the connected models (or from an explicit chain), and possibly on a different provider. See [Model fallback](#model-fallback-middleware) below.                          |
-| [GearboxMiddleware](Pipeline/Middlewares/GearboxMiddleware.cs)             | **Manual model shifter** (opt-in). Binds models to gear positions and re-routes *every* request to whichever gear is engaged, flipped from a small browser UI. Neutral honors the client's own model choice. See [Gearbox](#gearbox-middleware) below.                                                                                                                                  |
-| [PixelPressMiddleware](Pipeline/Middlewares/PixelPressMiddleware.cs)       | **Text-to-image token squeeze** (opt-in). Renders bulky prompt text into a dense PNG and swaps it in as an `image_url` part, so a **vision-capable** model reads it at a fixed image-token cost instead of per-character text tokens. Inspired by [pxpipe](https://github.com/teamchong/pxpipe). Lossy (the model OCRs the pixels), so off by default. See [PixelPress](#pixelpress-middleware) below. |
+| Middleware | What it does |
+| --- | --- |
+| [CacheAligner](core/src/pipeline/middlewares/cache_aligner.rs) | Stabilizes the cacheable **system-prompt prefix**. Volatile tokens (dates, ISO timestamps, UUIDs, epoch seconds) in the system message cause a provider KV-cache miss on every call; they are rewritten to fixed placeholders (`<DATE>`, `<TIMESTAMP>`, `<UUID>`, `<EPOCH>`) so the prefix stays byte-stable. Only system messages are touched. |
+| [JsonCrusher](core/src/pipeline/middlewares/json_crusher.rs) | Losslessly **minifies embedded JSON** (tool outputs, API responses, DB rows) found inside message content. It locates balanced JSON spans, checks that they are valid, and removes the whitespace between values. Keys, numbers, and strings keep their exact spelling. |
+| [LogCompressor](core/src/pipeline/middlewares/log_compressor.rs) | **Squashes log blocks.** When content looks like logs, it collapses consecutive duplicate lines (ignoring volatile timestamps) and thins long runs of low-severity `TRACE`/`DEBUG`/`INFO` lines, while always preserving `WARN`/`ERROR`/`FATAL`/`CRITICAL` lines and stack traces. |
+| [Caveman](core/src/pipeline/middlewares/caveman.rs) | **LLM-driven natural-language compression** (opt-in). Delegates [caveman compression](https://github.com/wilpel/caveman-compression) to a configured model (typically a local Ollama) to strip grammar/filler from prompt content while preserving facts, then optionally expands caveman replies back to fluent prose. See [Caveman compression](#caveman-compression-middleware) below. |
+| [ModelRetirement](core/src/pipeline/middlewares/model_retirement.rs) | **Retired model replacement** (on by default). When the provider no longer has the requested model, re-sends the request to the newest version of the same model line and makes the swap permanent. See [Retired models](#retired-models) below. |
+| [ModelFallback](core/src/pipeline/middlewares/model_fallback.rs) | **Model fallback / failover** (opt-in). When a model is unavailable (provider outage, rate limit, transient `5xx`), it transparently retries the request against an alternative model — chosen automatically from the connected models (or from an explicit chain), and possibly on a different provider. See [Model fallback](#model-fallback-middleware) below. |
+| [Gearbox](core/src/pipeline/middlewares/gearbox.rs) | **Manual model shifter** (on by default, in Neutral). Binds models to gear positions and re-routes *every* request to whichever gear is engaged, flipped from the desktop app or a browser. Neutral honors the client's own model choice. See [Gearbox](#gearbox-middleware) below. |
+| [PixelPress](core/src/pipeline/middlewares/pixel_press.rs) | **Text-to-image token squeeze** (opt-in). Renders bulky prompt text into a dense PNG and swaps it in as an `image_url` part, so a **vision-capable** model reads it at a fixed image-token cost instead of per-character text tokens. Inspired by [pxpipe](https://github.com/teamchong/pxpipe). Lossy (the model OCRs the pixels), so off by default. See [PixelPress](#pixelpress-middleware) below. |
 
-These run after `LoggingChatMiddleware` (which stays outermost so it reports the
+These run after `Logging` (which stays outermost so it reports the
 request as the client sent it). Because each is fail-open and only engages when
 its content pattern is detected, the order among them is not critical;
 `CacheAligner` is placed first so it sees the system prompt before any other
@@ -298,9 +304,9 @@ rewrite.
 
 Unlike the mechanical transforms above, *caveman compression* is a
 natural-language transform, so it can't be done with regexes — it needs a model.
-The [CavemanMiddleware](Pipeline/Middlewares/CavemanMiddleware.cs) therefore
+The [Caveman](core/src/pipeline/middlewares/caveman.rs) therefore
 delegates the work to a second, configurable provider (the
-[ICavemanTransformer](Pipeline/Middlewares/CavemanTransformer.cs) issues a plain
+`LlmTransformer` in the same file issues a plain
 `/chat/completions` call against it). Point it at a cheap **local model** so the
 compression doesn't cost more than it saves.
 
@@ -340,7 +346,7 @@ Anthropic (and other vision models) charge a **fixed** number of tokens for an
 image based on its pixel dimensions, not on how much text it depicts. Dense text
 — code, JSON, a big system prompt — can be rasterized so a page of pixels costs
 far fewer tokens than the same characters would as text. The
-[PixelPressMiddleware](Pipeline/Middlewares/PixelPressMiddleware.cs) (inspired by
+[PixelPress](core/src/pipeline/middlewares/pixel_press.rs) (inspired by
 [pxpipe](https://github.com/teamchong/pxpipe)) renders qualifying prompt text
 into a monospace PNG and swaps it into the message as an `image_url` content
 part, so the upstream model reads the pixels instead of the text.
@@ -354,8 +360,8 @@ part, so the upstream model reads the pixels instead of the text.
   **vision-capable** upstream model, and expect some accuracy loss on dense text.
 
 It runs after the text transforms (so it rasterizes whatever text remains) and is
-**fail-open**: any rendering error leaves the request untouched. Rendering uses
-[SkiaSharp](https://github.com/mono/SkiaSharp). Opt-in via `PixelPress.Enabled`:
+**fail-open**: any rendering error leaves the request untouched. It renders with
+Consolas, or Courier New if that is missing. Opt-in via `PixelPress.Enabled`:
 
 ```jsonc
 "PixelPress": {
@@ -409,19 +415,19 @@ The desktop app also adds and removes models while the proxy runs. It uses these
 routes, which work whether or not the gearbox is enabled. The `POST` routes require
 `Content-Type: application/json` and return the new state.
 
-| Route                  | Body                                  | Purpose                               |
+| Route                  | Body                                  | Purpose |
 | ---------------------- | ------------------------------------- | ------------------------------------- |
-| `GET /models/state`    |                                       | Models, selection, and replacements   |
+| `GET /models/state`    |                                       | Models, selection, and replacements |
 | `POST /models/refresh` | `{}`                                  | Read the providers' model lists again |
-| `POST /models/select`  | `{ "provider", "model", "selected" }` | Add or remove a model                 |
-| `POST /models/replace` | `{ "provider", "from", "to" }`        | Let another model answer for an id    |
-| `POST /models/forget`  | `{ "provider", "from" }`              | Stop accepting a replaced id          |
+| `POST /models/select`  | `{ "provider", "model", "selected" }` | Add or remove a model |
+| `POST /models/replace` | `{ "provider", "from", "to" }`        | Let another model answer for an id |
+| `POST /models/forget`  | `{ "provider", "from" }`              | Stop accepting a replaced id |
 
 #### Model fallback middleware
 
 When a provider has an outage (such as the global Anthropic model outage this is
 designed to ride out), rate-limits you, or returns a transient `5xx`, the
-[ModelFallbackMiddleware](Pipeline/Middlewares/ModelFallbackMiddleware.cs) keeps
+[ModelFallback](core/src/pipeline/middlewares/model_fallback.rs) keeps
 the request alive by automatically retrying it against a **prioritized list of
 alternative models** — transparently to the client.
 
@@ -499,7 +505,7 @@ already-transformed request with a different model id. Opt-in via
 #### Gearbox middleware
 
 Inspired by the ["Model Shift" gear-shifter idea](https://x.com/VaibhavSisinty/status/2072983741396582475),
-the [GearboxMiddleware](Pipeline/Middlewares/GearboxMiddleware.cs) turns model
+the [Gearbox](core/src/pipeline/middlewares/gearbox.rs) turns model
 selection into a **manual transmission**. Each gear position is bound to a model,
 and you flip between them from a small shifter UI in your browser. Every incoming
 chat request is re-routed onto whichever gear is currently engaged — no matter
@@ -526,25 +532,22 @@ in only when you want specific positions, ordering, or labels.
 - It runs near the top of the pipeline (just after logging), so the chosen model
   flows through the rest of the transforms and the fallback stage.
 
-Open the shifter at **`/gearbox`** (printed on startup). It talks to two tiny
-routes — `GET /gearbox/state` and `POST /gearbox/shift` (`{ "position": "3" }`) —
-which are only mapped when the gearbox is enabled. Because the engaged gear is
-in-memory runtime state, shifting takes effect on the *next* request and resets
-to `Selected` when the proxy restarts.
+Shift in the [desktop app](gearbox-ui/README.md), which adds a pin-on-top button and
+number-key shortcuts and is also where you [choose models](#retired-models), or in a
+browser at **`/gearbox`** (printed on startup). Both use two tiny routes,
+`GET /gearbox/state` and `POST /gearbox/shift` (`{ "position": "3" }`, sent as
+`application/json`). The engaged gear is kept in memory, so shifting takes effect on the
+*next* request and resets to `Selected` when the proxy restarts.
 
-Prefer a window over a browser tab? [gearbox-ui](gearbox-ui/README.md) is a small
-Rust/Tauri desktop shifter that drives the same two routes, with a pin-on-top
-button and number-key shortcuts. It is also where you
-[choose models](#retired-models).
-
-Opt-in via `Gearbox.Enabled`:
+The gearbox is on by default and starts in Neutral, where it changes nothing. Turn it off
+with `Gearbox.Enabled`. The desktop app always turns it on when it runs the proxy itself.
 
 ```jsonc
 "Gearbox": {
   "Enabled": true,
   "Selected": "N",              // gear engaged at startup ("N" = Neutral / no override)
   "MaxAutoGears": 6,            // how many gears to build when "Gears" is empty
-  "Gears": []                   // leave empty to derive the shifter from connected models
+  "Gears": []                   // leave empty to derive the shifter from the selected models
 }
 ```
 

@@ -10,6 +10,8 @@ const Models = (() => {
   const badge = document.getElementById("badge");
 
   let state = null;
+  /** The connection being set up: { provider, code } or { provider } while entering a key. */
+  let connecting = null;
   let rendered = "";
   let busy = false;
 
@@ -149,17 +151,78 @@ const Models = (() => {
     return row;
   }
 
+  async function connect(provider) {
+    connecting = { provider: provider.name };
+    renderList();
+    if (provider.signIn !== "deviceCode") {
+      list.querySelector("input[type=password]")?.focus();
+      return;
+    }
+    try {
+      connecting.code = await invoke("begin_sign_in");
+      renderList();
+      await invoke("finish_sign_in");
+      await connected(provider);
+    } catch (e) {
+      failed(e);
+    }
+  }
+
+  async function connected(provider) {
+    connecting = null;
+    await change("refresh_models", {}, `Connected to ${provider.name}. Now check the models you want to use.`);
+  }
+
+  function failed(error) {
+    connecting = null;
+    renderList();
+    say(String(error), true);
+  }
+
+  function connectRow(provider) {
+    const active = connecting?.provider === provider.name;
+    const row = element("div", "connect");
+
+    if (active && provider.signIn === "apiKey") {
+      const key = element("input", "input");
+      key.type = "password";
+      key.placeholder = `API key for ${provider.name}`;
+      key.setAttribute("aria-label", key.placeholder);
+      const save = element("button", "save", "Connect");
+      save.type = "submit";
+      const form = element("form", "connect-row", key, save);
+      form.addEventListener("submit", async event => {
+        event.preventDefault();
+        save.disabled = true;
+        try {
+          await invoke("connect_with_key", { provider: provider.name, key: key.value });
+          await connected(provider);
+        } catch (e) {
+          failed(e);
+        }
+      });
+      row.append(form);
+      return row;
+    }
+
+    const button = element("button", "save", active ? "Waiting…" : "Connect");
+    button.type = "button";
+    button.disabled = connecting !== null;
+    button.addEventListener("click", () => connect(provider));
+    row.append(element("div", "connect-row", element("span", "", provider.name), button));
+    if (active && connecting.code) {
+      const { userCode, verificationUri } = connecting.code;
+      row.append(element("p", "code", `Enter this code at ${verificationUri}, which has opened in your browser: `,
+        element("b", "", userCode)));
+    }
+    return row;
+  }
+
   function renderList() {
     const text = filter.value.trim().toLowerCase();
     const matches = m => `${m.id} ${m.name ?? ""}`.toLowerCase().includes(text);
 
-    if (state.providers.length === 0) {
-      list.replaceChildren(element("div", "notice", "No provider is connected.", element("br"),
-        "Run ", element("code", "", "AiProxy connect"), " first."));
-      return;
-    }
-
-    list.replaceChildren(...state.providers.map(provider => {
+    const sections = state.providers.filter(p => p.connected || p.models.length > 0).map(provider => {
       const section = element("section", "provider", element("h2", "", provider.name));
       if (provider.error) {
         section.append(element("div", "provider-error", `Could not read the model list: ${provider.error}`));
@@ -173,9 +236,16 @@ const Models = (() => {
         .sort((a, b) => place(provider, a) - place(provider, b))
         .filter(matches);
       section.append(...models.map(m => modelRow(provider, m)));
-      if (models.length === 0) section.append(element("div", "empty", "No matching models."));
+      if (models.length === 0 && !provider.error) section.append(element("div", "empty", "No matching models."));
       return section;
-    }));
+    });
+
+    // The login is stored on this machine, so it only helps a proxy that runs here.
+    const others = proxy?.local ? state.providers.filter(p => !p.connected) : [];
+    if (others.length > 0) {
+      sections.push(element("section", "provider", element("h2", "", "Not connected"), ...others.map(connectRow)));
+    }
+    list.replaceChildren(...sections);
   }
 
   function render(next, force = false) {

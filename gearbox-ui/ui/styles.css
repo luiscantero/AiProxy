@@ -76,6 +76,9 @@ body {
 .dot.online { background: var(--accent); box-shadow: 0 0 10px var(--accent); }
 .dot.offline { background: var(--red); box-shadow: 0 0 10px var(--red); }
 
+.host { margin: -4px 0 12px; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.take-over { width: 100%; margin-bottom: 14px; }
+
 .settings { margin-bottom: 14px; }
 
 .settings-label {
@@ -345,3 +348,10 @@ select.input option, select.input optgroup { background: var(--panel); }
 .remove:hover { color: var(--red); }
 
 .empty { padding: 8px 6px; font-size: 12px; color: var(--muted); }
+
+.connect { padding: 5px 6px; font-size: 12px; }
+.connect-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.connect .save { padding: 5px 10px; }
+.connect .input { padding: 5px 8px; }
+.code { margin: 8px 0 0; color: var(--muted); }
+.code b { font-size: 16px; letter-spacing: .1em; color: var(--accent); user-select: text; }
