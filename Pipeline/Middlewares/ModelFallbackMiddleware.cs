@@ -140,14 +140,18 @@ public sealed partial class ModelFallbackMiddleware : IChatMiddleware, IStartupM
     public async Task InvokeAsync(ChatPipelineContext context, ChatMiddlewareDelegate next)
     {
         var options = _options.Value.Fallback;
-        if (!options.Enabled)
+
+        // A retired model whose line has ended reaches this point as an error. Rescuing that
+        // request is part of model replacement, so it works even while fallback is switched off.
+        var rescueRetired = _options.Value.ModelReplacement.Enabled;
+        if (!options.Enabled && !rescueRetired)
         {
             await next(context).ConfigureAwait(false);
             return;
         }
 
-        var explicitChain = FindChain(options, context.Model);
-        if (explicitChain is null && options.Mode != FallbackMode.Auto)
+        var explicitChain = options.Enabled ? FindChain(options, context.Model) : null;
+        if (options.Enabled && explicitChain is null && options.Mode != FallbackMode.Auto)
         {
             // No chain for this model and Auto is off: behave as a pass-through.
             await next(context).ConfigureAwait(false);
@@ -155,7 +159,7 @@ public sealed partial class ModelFallbackMiddleware : IChatMiddleware, IStartupM
         }
 
         var primary = context.Model;
-        var retryStatusCodes = new HashSet<int>(options.RetryStatusCodes);
+        var retryStatusCodes = options.Enabled ? new HashSet<int>(options.RetryStatusCodes) : [];
 
         // Alternatives are resolved lazily, on the first failure only, so the happy path never
         // pays for cataloguing the connected models.
@@ -200,6 +204,13 @@ public sealed partial class ModelFallbackMiddleware : IChatMiddleware, IStartupM
                     continue;
                 }
 
+                var oldInfos = await context.Provider.GetModelInfosAsync(context.CancellationToken).ConfigureAwait(false);
+                var newInfos = await provider.GetModelInfosAsync(context.CancellationToken).ConfigureAwait(false);
+                ReasoningEffort.DropUnsupported(
+                    context.UpstreamRequest,
+                    oldInfos.GetValueOrDefault(context.Model),
+                    newInfos.GetValueOrDefault(candidate));
+
                 context.Provider = provider;
                 context.Model = candidate;
                 context.UpstreamRequest["model"] = candidate;
@@ -217,14 +228,17 @@ public sealed partial class ModelFallbackMiddleware : IChatMiddleware, IStartupM
                 }
                 return;
             }
-            catch (UpstreamException ex) when (retryStatusCodes.Contains(ex.StatusCode))
+            catch (UpstreamException ex) when (
+                retryStatusCodes.Contains(ex.StatusCode) || (rescueRetired && RetiredModelError.Matches(ex)))
             {
                 lastError = ex;
                 failedModel = candidate;
-                failureReason = $"upstream returned retryable status {ex.StatusCode}";
+                failureReason = retryStatusCodes.Contains(ex.StatusCode)
+                    ? $"upstream returned retryable status {ex.StatusCode}"
+                    : "the upstream no longer accepts it";
                 LogRetryableStatus(context.Logger, candidate, ex.StatusCode);
             }
-            catch (HttpRequestException ex)
+            catch (HttpRequestException ex) when (options.Enabled)
             {
                 // A transport-level failure (DNS, connection reset, timeout) is always retryable.
                 failedModel = candidate;
@@ -353,9 +367,9 @@ public sealed partial class ModelFallbackMiddleware : IChatMiddleware, IStartupM
                 tier = 1;
                 step = 0;
             }
-            else if (rank > primaryRank)
+            else if (rank >= primaryRank)
             {
-                // Weaker than the failed model: step down one rung at a time.
+                // Another version on the same rung, or weaker: step down one rung at a time.
                 tier = 0;
                 step = rank;
             }

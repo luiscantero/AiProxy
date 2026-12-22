@@ -451,6 +451,23 @@ public class ModelFallbackMiddlewareTests
     }
 
     [Fact]
+    public async Task Auto_tries_another_version_of_the_same_model_before_stepping_down()
+    {
+        var provider = new StubProvider("claude-opus-5.6", "claude-sonnet-5", "claude-opus-5.5");
+        var fallback = new FallbackOptions { Enabled = true, MaxCandidates = 1 };
+        var middleware = MiddlewareWithPriority(fallback, ["Opus", "Sonnet"], provider);
+
+        var context = Context("claude-opus-5.6", provider);
+
+        await middleware.InvokeAsync(context, ctx =>
+            ctx.Model == "claude-opus-5.6"
+                ? throw new UpstreamException(503, "service unavailable")
+                : Task.CompletedTask);
+
+        context.Model.Should().Be("claude-opus-5.5");
+    }
+
+    [Fact]
     public async Task Chains_mode_does_not_fall_back_for_an_unlisted_model()
     {
         var provider = new StubProvider("primary", "backup");

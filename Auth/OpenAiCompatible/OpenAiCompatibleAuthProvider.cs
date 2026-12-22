@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using AiProxy.Pipeline;
 using AiProxy.Storage;
 using Microsoft.Extensions.Logging;
 
@@ -17,6 +18,7 @@ public sealed class OpenAiCompatibleAuthProvider : IAuthProvider
     private readonly ITokenStore _store;
     private readonly OpenAiCompatibleModelsClient _modelsClient;
     private readonly ILogger _logger;
+    private readonly SemaphoreSlim _updateLock = new(1, 1);
 
     public OpenAiCompatibleAuthProvider(
         OpenAiCompatibleProviderOptions config,
@@ -130,8 +132,7 @@ public sealed class OpenAiCompatibleAuthProvider : IAuthProvider
             : _config.Models;
         var defaultSelection = previous.Count > 0
             ? string.Join(",", previous
-                .Select(id => models.Select((m, i) => (m, i)).FirstOrDefault(x => x.m.Id == id).i + 1)
-                .Where(i => i > 0))
+                .SelectMany(id => models.Select((m, i) => (m, i)).Where(x => x.m.Id == id).Select(x => x.i + 1)))
             : "";
 
         var selectionPrompt = string.IsNullOrEmpty(defaultSelection)
@@ -160,7 +161,25 @@ public sealed class OpenAiCompatibleAuthProvider : IAuthProvider
             }
         }
 
-        var modelInfos = models.ToDictionary(
+        var state = new AuthState
+        {
+            Provider = Name,
+            ApiKey = apiKey,
+            UpstreamApiBaseUrl = _config.BaseUrl,
+            SelectedModels = selected,
+            ModelInfos = ToModelInfos(models),
+            Replacements = ModelReplacements.Prune(existing?.Replacements, selected)
+        };
+        await _store.SaveAsync(state, cancellationToken).ConfigureAwait(false);
+
+        Console.WriteLine();
+        Console.WriteLine($"Saved auth state to: {_store.GetStoragePath(Name)}");
+        Console.WriteLine($"Selected models    : {string.Join(", ", selected)}");
+        Console.WriteLine();
+    }
+
+    private Dictionary<string, ModelInfo> ToModelInfos(IReadOnlyList<OpenAiCompatibleModelsClient.ModelEntry> models) =>
+        models.ToDictionary(
             m => m.Id,
             m => new ModelInfo
             {
@@ -170,20 +189,52 @@ public sealed class OpenAiCompatibleAuthProvider : IAuthProvider
             },
             StringComparer.Ordinal);
 
-        var state = new AuthState
+    public async Task<ModelCatalog?> FetchCatalogAsync(CancellationToken cancellationToken = default)
+    {
+        var state = await _store.LoadAsync(Name, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(state?.ApiKey) && string.IsNullOrEmpty(_config.ApiKey))
         {
-            Provider = Name,
-            ApiKey = apiKey,
-            UpstreamApiBaseUrl = _config.BaseUrl,
-            SelectedModels = selected,
-            ModelInfos = modelInfos
-        };
-        await _store.SaveAsync(state, cancellationToken).ConfigureAwait(false);
+            return null;
+        }
 
-        Console.WriteLine();
-        Console.WriteLine($"Saved auth state to: {_store.GetStoragePath(Name)}");
-        Console.WriteLine($"Selected models    : {string.Join(", ", selected)}");
-        Console.WriteLine();
+        var baseUrl = await GetUpstreamApiBaseUrlAsync(cancellationToken).ConfigureAwait(false) ?? _config.BaseUrl;
+        var apiKey = await GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
+        var models = await _modelsClient.ListAsync(baseUrl, apiKey, cancellationToken).ConfigureAwait(false);
+
+        return new ModelCatalog(
+            ToModelInfos(models),
+            models.Select(m => m.Id).ToHashSet(StringComparer.OrdinalIgnoreCase));
+    }
+
+    public async Task<IReadOnlyDictionary<string, string>> GetReplacementsAsync(CancellationToken cancellationToken = default)
+    {
+        var state = await _store.LoadAsync(Name, cancellationToken).ConfigureAwait(false);
+        return state?.Replacements ?? new Dictionary<string, string>();
+    }
+
+    public async Task UpdateModelsAsync(Func<AuthState, AuthState> update, CancellationToken cancellationToken = default)
+    {
+        await _updateLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            // A provider set up in configuration alone has nothing stored yet, so its first change
+            // starts from the configured models. The key and base URL stay in configuration.
+            var stored = await _store.LoadAsync(Name, cancellationToken).ConfigureAwait(false)
+                ?? new AuthState { Provider = Name };
+            var state = stored.SelectedModels.Count > 0
+                ? stored
+                : stored with { SelectedModels = _config.Models.ToList() };
+
+            var updated = update(state);
+            if (!ReferenceEquals(updated, state))
+            {
+                await _store.SaveAsync(updated, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _updateLock.Release();
+        }
     }
 
     public async Task<bool> LogoutAsync(CancellationToken cancellationToken = default)

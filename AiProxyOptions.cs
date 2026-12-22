@@ -21,6 +21,12 @@ public sealed class AiProxyOptions
     public FallbackOptions Fallback { get; set; } = new();
 
     /// <summary>
+    /// What happens when a provider retires a selected model: it is replaced by the newest version
+    /// of the same model line, and the old id keeps working.
+    /// </summary>
+    public ModelReplacementOptions ModelReplacement { get; set; } = new();
+
+    /// <summary>
     /// Gearbox middleware: a manual "model shifter". The user maps models to gear positions and
     /// flips between them from a small web UI; every incoming chat request is transparently
     /// re-routed to whichever model is currently "in gear" (Neutral leaves the request untouched).
@@ -194,6 +200,24 @@ public sealed class ReasoningEffortOptions
     /// </para>
     /// </summary>
     public List<string> Levels { get; set; } = new();
+}
+
+/// <summary>
+/// Configuration for replacing retired models. Successors are found in the provider's live model
+/// list, so there are no model ids to maintain here.
+/// </summary>
+public sealed class ModelReplacementOptions
+{
+    /// <summary>
+    /// Master switch. When false a retired model simply fails with the upstream's error. Default true.
+    /// </summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>
+    /// How often to re-read the providers' model lists while the proxy runs, so retired models are
+    /// replaced before a request fails. They are always read once at startup; 0 stops there.
+    /// </summary>
+    public double RefreshHours { get; set; } = 12;
 }
 
 /// <summary>

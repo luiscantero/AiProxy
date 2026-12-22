@@ -69,9 +69,9 @@ public static partial class ChatCompletionsEndpoint
         }
 
         var (provider, model, effort) = match;
+        upstreamRequest["model"] = model;
         if (effort is not null)
         {
-            upstreamRequest["model"] = model;
             upstreamRequest["reasoning_effort"] = effort;
         }
 

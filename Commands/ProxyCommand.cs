@@ -26,6 +26,7 @@ public static class ProxyCommand
         });
 
         ServiceRegistration.Configure(builder.Services, builder.Configuration);
+        builder.Services.AddHostedService<ModelRefreshService>();
 
         var listenUrl = builder.Configuration["ListenUrl"] ?? "http://127.0.0.1:11434";
         builder.WebHost.UseUrls(listenUrl);
@@ -51,6 +52,9 @@ public static class ProxyCommand
             app.MapPost("/api/show", OllamaEndpoints.Show);
             app.MapPost("/api/chat", OllamaEndpoints.Chat);
         }
+
+        await app.Services.GetRequiredService<ModelReplacementService>()
+            .ApplySavedReplacementsAsync(cancellationToken).ConfigureAwait(false);
 
         // Catalog every model exposed by connected providers, then let each middleware that
         // depends on configured model ids (Caveman, Fallback, Gearbox, ...) validate itself
@@ -157,6 +161,15 @@ public static class ProxyCommand
                     {
                         Cont(line);
                     }
+                }
+
+                var replaced = (await ProviderResolver.ListPublishedAsync(provider, models, cancellationToken).ConfigureAwait(false))
+                    .Where(p => p.Id != p.Model)
+                    .ToList();
+                for (var i = 0; i < replaced.Count; i++)
+                {
+                    var line = $"{replaced[i].Id} -> {replaced[i].Model}";
+                    if (i == 0) Row("Replaced models", line); else Cont(line);
                 }
                 Console.WriteLine();
             }
@@ -309,6 +322,7 @@ internal static class ServiceRegistration
         //   Caveman       — LLM-driven natural-language compression (opt-in via Caveman.Enabled).
         //   PixelPress    — renders bulky text to a PNG for vision models (opt-in via PixelPress.Enabled).
         //   ModelFallback — retries an unavailable model against prioritized alternatives (opt-in).
+        //   ModelRetirement — replaces a retired model with the newest version of its line.
         services.AddSingleton<IChatMiddleware, LoggingChatMiddleware>();
         services.AddSingleton<IChatMiddleware, CacheAlignerMiddleware>();
         services.AddSingleton<IChatMiddleware, JsonCrusherMiddleware>();
@@ -328,10 +342,15 @@ internal static class ServiceRegistration
         // whatever text remains after they have run. Lossy + vision-only, so opt-in via PixelPress.Enabled.
         services.AddSingleton<IChatMiddleware, PixelPressMiddleware>();
 
-        // Innermost (closest to the upstream call): if the requested model is unavailable, retry
-        // against a prioritized list of alternatives. Placed last so a fallback only re-sends the
+        // Close to the upstream call: if the requested model is unavailable, retry
+        // against a prioritized list of alternatives. Placed late so a fallback only re-sends the
         // already-transformed request — the outer prompt transforms run once. Opt-in via Fallback.Enabled.
         services.AddSingleton<IChatMiddleware, ModelFallbackMiddleware>();
+
+        // Inside fallback, so a retired model is first replaced by a newer version of itself and
+        // only falls back to a different model when there is none.
+        services.AddSingleton<ModelReplacementService>();
+        services.AddSingleton<IChatMiddleware, ModelRetirementMiddleware>();
 
         services.AddSingleton<ChatPipeline>();
     }

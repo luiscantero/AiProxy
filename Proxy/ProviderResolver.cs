@@ -1,4 +1,5 @@
 using AiProxy.Auth;
+using AiProxy.Pipeline;
 
 namespace AiProxy.Proxy;
 
@@ -52,6 +53,50 @@ public static class ProviderResolver
         return result;
     }
 
+    /// <summary>
+    /// The ids to publish for a provider, each with the model that serves it: the selected models
+    /// plus the retired ids they replaced. The old ids stay listed because a client may drop a
+    /// model its user had picked as soon as it disappears from the list.
+    /// </summary>
+    public static async Task<IReadOnlyList<(string Id, string Model)>> ListPublishedAsync(
+        IAuthProvider provider,
+        IReadOnlyList<string> selected,
+        CancellationToken cancellationToken)
+    {
+        var replacements = await provider.GetReplacementsAsync(cancellationToken).ConfigureAwait(false);
+        return selected.Select(m => (m, m))
+            .Concat(ModelReplacements.Prune(replacements, selected).Select(r => (r.Key, r.Value)))
+            .ToList();
+    }
+
+    /// <summary>
+    /// Finds the provider for <paramref name="model"/>, following a replacement when the id has
+    /// been retired. A model that is actually selected anywhere wins over a replaced one.
+    /// </summary>
+    private static async Task<(IAuthProvider Provider, string Model)?> ResolveCurrentAsync(
+        IEnumerable<IAuthProvider> providers,
+        string model,
+        CancellationToken cancellationToken)
+    {
+        var owner = await ResolveForModelAsync(providers, model, cancellationToken).ConfigureAwait(false);
+        if (owner is not null)
+        {
+            return (owner, model);
+        }
+
+        foreach (var provider in providers)
+        {
+            var replacement = await ModelReplacementService
+                .FindReplacementAsync(provider, model, cancellationToken).ConfigureAwait(false);
+            if (replacement is not null)
+            {
+                return (provider, replacement);
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>A resolved request: the owning provider, the real model id, and the effort asked for.</summary>
     public readonly record struct ResolvedModel(IAuthProvider Provider, string Model, string? ReasoningEffort);
 
@@ -59,7 +104,7 @@ public static class ProviderResolver
     /// Resolves a client-requested model id, which may carry a <c>:&lt;effort&gt;</c> suffix this
     /// proxy publishes on the model's behalf (see <see cref="Pipeline.ReasoningEffort"/>).
     /// Real ids win outright, so a model whose own id contains a colon is never truncated.
-    /// Returns null when nothing exposes the model.
+    /// Retired ids resolve to their replacement. Returns null when nothing exposes the model.
     /// </summary>
     public static async Task<ResolvedModel?> ResolveRequestedAsync(
         IEnumerable<IAuthProvider> providers,
@@ -67,27 +112,28 @@ public static class ProviderResolver
         ReasoningEffortOptions efforts,
         CancellationToken cancellationToken)
     {
-        var exact = await ResolveForModelAsync(providers, requestedId, cancellationToken).ConfigureAwait(false);
-        if (exact is not null)
+        if (await ResolveCurrentAsync(providers, requestedId, cancellationToken).ConfigureAwait(false) is { } exact)
         {
-            return new ResolvedModel(exact, requestedId, null);
+            return new ResolvedModel(exact.Provider, exact.Model, null);
         }
 
-        if (!efforts.Enabled || !Pipeline.ReasoningEffort.TrySplit(requestedId, out var model, out var suffix))
-        {
-            return null;
-        }
-
-        var provider = await ResolveForModelAsync(providers, model, cancellationToken).ConfigureAwait(false);
-        if (provider is null)
+        if (!efforts.Enabled || !Pipeline.ReasoningEffort.TrySplit(requestedId, out var name, out var suffix))
         {
             return null;
         }
 
+        if (await ResolveCurrentAsync(providers, name, cancellationToken).ConfigureAwait(false) is not { } match)
+        {
+            return null;
+        }
+
+        var (provider, model) = match;
         var infos = await provider.GetModelInfosAsync(cancellationToken).ConfigureAwait(false);
         infos.TryGetValue(model, out var info);
 
         var level = Pipeline.ReasoningEffort.MatchLevel(info, suffix, efforts);
-        return level is null ? null : new ResolvedModel(provider, model, level);
+
+        // A replacement may not offer the level the old model had; its default beats an error.
+        return level is null && model == name ? null : new ResolvedModel(provider, model, level);
     }
 }

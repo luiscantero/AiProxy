@@ -25,6 +25,9 @@ editors, or scripts at `http://localhost:11434` and bring your own AI models.
   go upstream (cache alignment, JSON minification, log squashing, caveman
   compression, and optional text-to-image rendering). *Cut token usage on large
   tool outputs, logs, or verbose prompts automatically.*
+- **Retired model replacement** — When a provider drops a model you selected, move
+  to the newest version of the same model automatically and keep accepting the old
+  name.
 - **Model fallback / failover** — Transparently retry against another model on
   outages, rate limits, or transient errors, picked automatically from the models
   you have connected. *Ride out a provider outage by failing over from one vendor
@@ -257,10 +260,11 @@ services.AddSingleton<IChatMiddleware, CavemanMiddleware>();
 services.AddSingleton<IChatMiddleware, PixelPressMiddleware>();
 services.AddSingleton<IChatMiddleware, TokenCompressionMiddleware>(); // your middleware
 
-// ModelFallback stays innermost so each retry re-sends the already-transformed
+// ModelFallback and ModelRetirement stay innermost so each retry re-sends the already-transformed
 // request; register your own middleware before it (above) unless it must wrap
 // the upstream call directly.
 services.AddSingleton<IChatMiddleware, ModelFallbackMiddleware>();
+services.AddSingleton<IChatMiddleware, ModelRetirementMiddleware>();
 
 services.AddSingleton<ChatPipeline>();
 ```
@@ -279,6 +283,7 @@ unchanged, so a middleware can never break a request.
 | [JsonCrusherMiddleware](Pipeline/Middlewares/JsonCrusherMiddleware.cs)     | Losslessly **minifies embedded JSON** (tool outputs, API responses, DB rows) found inside message content. It locates balanced JSON spans, re-serializes them compactly, and only replaces a span when the result is strictly shorter. No keys, nulls, or values are dropped.                                                                                                             |
 | [LogCompressorMiddleware](Pipeline/Middlewares/LogCompressorMiddleware.cs) | **Squashes log blocks.** When content looks like logs, it collapses consecutive duplicate lines (ignoring volatile timestamps) and thins long runs of low-severity `TRACE`/`DEBUG`/`INFO` lines, while always preserving `WARN`/`ERROR`/`FATAL`/`CRITICAL` lines and stack traces.                                                                                                        |
 | [CavemanMiddleware](Pipeline/Middlewares/CavemanMiddleware.cs)             | **LLM-driven natural-language compression** (opt-in). Delegates [caveman compression](https://github.com/wilpel/caveman-compression) to a configured model (typically a local Ollama) to strip grammar/filler from prompt content while preserving facts, then optionally expands caveman replies back to fluent prose. See [Caveman compression](#caveman-compression-middleware) below. |
+| [ModelRetirementMiddleware](Pipeline/Middlewares/ModelRetirementMiddleware.cs) | **Retired model replacement** (on by default). When the provider no longer has the requested model, re-sends the request to the newest version of the same model line and makes the swap permanent. See [Retired models](#retired-models) below. |
 | [ModelFallbackMiddleware](Pipeline/Middlewares/ModelFallbackMiddleware.cs) | **Model fallback / failover** (opt-in). When a model is unavailable (provider outage, rate limit, transient `5xx`), it transparently retries the request against an alternative model — chosen automatically from the connected models (or from an explicit chain), and possibly on a different provider. See [Model fallback](#model-fallback-middleware) below.                          |
 | [GearboxMiddleware](Pipeline/Middlewares/GearboxMiddleware.cs)             | **Manual model shifter** (opt-in). Binds models to gear positions and re-routes *every* request to whichever gear is engaged, flipped from a small browser UI. Neutral honors the client's own model choice. See [Gearbox](#gearbox-middleware) below.                                                                                                                                  |
 | [PixelPressMiddleware](Pipeline/Middlewares/PixelPressMiddleware.cs)       | **Text-to-image token squeeze** (opt-in). Renders bulky prompt text into a dense PNG and swaps it in as an `image_url` part, so a **vision-capable** model reads it at a fixed image-token cost instead of per-character text tokens. Inspired by [pxpipe](https://github.com/teamchong/pxpipe). Lossy (the model OCRs the pixels), so off by default. See [PixelPress](#pixelpress-middleware) below. |
@@ -363,6 +368,41 @@ It runs after the text transforms (so it rasterizes whatever text remains) and i
 }
 ```
 
+#### Retired models
+
+Providers retire models regularly. When one you selected disappears, the proxy
+replaces it with the **newest version of the same model line** and carries on:
+
+- A line is the model id without its version, so `claude-opus-5` moves to
+  `claude-opus-5.6`, and `gpt-5.6-luna` to `gpt-6-luna`. This works for every
+  provider. Anything that isn't a version (`mini`, `fast`, `70b`, `:free`) has to
+  match, so you never end up on a different size or price class. Stable releases
+  win over previews. A newer version can still cost more per request.
+- The model lists are read in the background at startup and every `RefreshHours`,
+  so most retirements are handled before a request fails. If one does fail with a
+  "model not found" error, it is re-sent to the replacement and the client never
+  notices.
+- The **old id keeps working** and stays in the model list, so clients set to it
+  need no change. Gears, fallback chains, `Fallback.Exclude`, and `Caveman.Model`
+  follow the replacement while the proxy runs; `appsettings.json` itself is not
+  edited.
+- If the **line has ended**, nothing is replaced. The proxy logs a warning, and
+  requests for that model go to another selected model, chosen as described under
+  [Model fallback](#model-fallback-middleware) even when `Fallback` is off. Run
+  `AiProxy models <provider>` to choose a new one.
+- A model the provider refuses but still lists (for example one your organization
+  blocks) is not treated as retired.
+
+Replacements are saved with your selected models and shown in the startup banner.
+Re-selecting models removes any that no longer apply.
+
+```jsonc
+"ModelReplacement": {
+  "Enabled": true,
+  "RefreshHours": 12   // 0 reads the lists only at startup
+}
+```
+
 #### Model fallback middleware
 
 When a provider has an outage (such as the global Anthropic model outage this is
@@ -384,8 +424,8 @@ be able to serve *this* request:
 - survivors are ordered by [`ModelPriorityHighToLow`](#configuration) when you
   configure one: the request steps **down** it, nearest rung first, so an outage
   degrades gracefully instead of quietly escalating every request onto your
-  priciest model — stronger models are kept as a last resort behind everything
-  else;
+  priciest model — another version of the same model comes first, and stronger
+  models are kept as a last resort behind everything else;
 - models the priority list says nothing about (and every model, when you have no
   list) fall back to the capability heuristic: **same family** first, then the
   **closest** (smallest sufficient) context window, then the order you selected
@@ -408,7 +448,8 @@ vendors.
   byte has streamed to the client. The retry is invisible to the caller.
 - Only **retryable** statuses trigger a fallback (`RetryStatusCodes`, default
   `408, 409, 429, 500, 502, 503, 504, 529`) plus transport-level failures.
-  Genuine client errors (e.g. a `400`) are returned unchanged, never masked.
+  Genuine client errors (e.g. a `400`) are returned unchanged, never masked — except
+  "model not found", which is handled as a [retired model](#retired-models).
 - If a fallback model isn't exposed by any connected provider it is **skipped**;
   if every candidate fails, the **last** upstream error is surfaced so the client
   still sees a real failure rather than an empty success.

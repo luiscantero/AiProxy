@@ -32,9 +32,9 @@ public static class ModelsEndpoint
         foreach (var (provider, ids) in byProvider)
         {
             var infos = await provider.GetModelInfosAsync(cancellationToken).ConfigureAwait(false);
-            foreach (var id in ids)
+            foreach (var (id, model) in await ProviderResolver.ListPublishedAsync(provider, ids, cancellationToken).ConfigureAwait(false))
             {
-                infos.TryGetValue(id, out var info);
+                infos.TryGetValue(model, out var info);
                 foreach (var publishedId in ReasoningEffort.Expand(id, info, efforts))
                 {
                     data.Add(new

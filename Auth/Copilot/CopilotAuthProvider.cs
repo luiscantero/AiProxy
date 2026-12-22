@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using AiProxy.Pipeline;
 using AiProxy.Storage;
 using Microsoft.Extensions.Logging;
 
@@ -136,7 +137,7 @@ public sealed partial class CopilotAuthProvider : IAuthProvider
         }
 
         var defaultSelection = existing?.SelectedModels is { Count: > 0 } prev
-            ? string.Join(",", prev.Select(id => (models.Select((m, i) => (m, i)).FirstOrDefault(x => x.m.Id == id).i + 1)).Where(i => i > 0))
+            ? string.Join(",", prev.SelectMany(id => models.Select((m, i) => (m, i)).Where(x => x.m.Id == id).Select(x => x.i + 1)))
             : "";
 
         var prompt = string.IsNullOrEmpty(defaultSelection)
@@ -166,7 +167,22 @@ public sealed partial class CopilotAuthProvider : IAuthProvider
             }
         }
 
-        var modelInfos = models.ToDictionary(
+        var state = baseState with
+        {
+            SelectedModels = selected,
+            ModelInfos = ToModelInfos(models),
+            Replacements = ModelReplacements.Prune(existing?.Replacements, selected)
+        };
+        await _store.SaveAsync(state, cancellationToken).ConfigureAwait(false);
+
+        Console.WriteLine();
+        Console.WriteLine($"Saved auth state to: {_store.GetStoragePath(ProviderName)}");
+        Console.WriteLine($"Selected models    : {string.Join(", ", selected)}");
+        Console.WriteLine();
+    }
+
+    private static Dictionary<string, ModelInfo> ToModelInfos(IReadOnlyList<CopilotModelsClient.ModelEntry> models) =>
+        models.ToDictionary(
             m => m.Id,
             m => new ModelInfo
             {
@@ -181,17 +197,49 @@ public sealed partial class CopilotAuthProvider : IAuthProvider
             },
             StringComparer.Ordinal);
 
-        var state = baseState with
+    public async Task<ModelCatalog?> FetchCatalogAsync(CancellationToken cancellationToken = default)
+    {
+        if (await _store.LoadAsync(ProviderName, cancellationToken).ConfigureAwait(false) is null)
         {
-            SelectedModels = selected,
-            ModelInfos = modelInfos
-        };
-        await _store.SaveAsync(state, cancellationToken).ConfigureAwait(false);
+            return null;
+        }
 
-        Console.WriteLine();
-        Console.WriteLine($"Saved auth state to: {_store.GetStoragePath(ProviderName)}");
-        Console.WriteLine($"Selected models    : {string.Join(", ", selected)}");
-        Console.WriteLine();
+        var token = await GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
+        var apiBaseUrl = await GetUpstreamApiBaseUrlAsync(cancellationToken).ConfigureAwait(false);
+        var result = await _modelsClient.ListAsync(token, apiBaseUrl, cancellationToken).ConfigureAwait(false);
+
+        return new ModelCatalog(
+            ToModelInfos(result.Models),
+            result.Models.Select(m => m.Id).Concat(result.Excluded.Select(e => e.Id))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase));
+    }
+
+    public async Task<IReadOnlyDictionary<string, string>> GetReplacementsAsync(CancellationToken cancellationToken = default)
+    {
+        var state = await _store.LoadAsync(ProviderName, cancellationToken).ConfigureAwait(false);
+        return state?.Replacements ?? new Dictionary<string, string>();
+    }
+
+    public async Task UpdateModelsAsync(Func<AuthState, AuthState> update, CancellationToken cancellationToken = default)
+    {
+        // Shared with the token refresh, which rewrites the same file.
+        await RefreshLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var state = await _store.LoadAsync(ProviderName, cancellationToken).ConfigureAwait(false)
+                ?? throw new InvalidOperationException(
+                    "No Copilot auth state found. Run 'AiProxy connect copilot' first.");
+
+            var updated = update(state);
+            if (!ReferenceEquals(updated, state))
+            {
+                await _store.SaveAsync(updated, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            RefreshLock.Release();
+        }
     }
 
     public async Task<bool> LogoutAsync(CancellationToken cancellationToken = default)

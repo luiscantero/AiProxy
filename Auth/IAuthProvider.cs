@@ -40,6 +40,26 @@ public interface IAuthProvider
     Task<IReadOnlyDictionary<string, ModelInfo>> GetModelInfosAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Reads the models the upstream offers right now. Null when the provider is not connected.
+    /// </summary>
+    Task<ModelCatalog?> FetchCatalogAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<ModelCatalog?>(null);
+
+    /// <summary>
+    /// Returns retired model ids mapped to the selected model that replaced each of them.
+    /// </summary>
+    Task<IReadOnlyDictionary<string, string>> GetReplacementsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyDictionary<string, string>>(new Dictionary<string, string>());
+
+    /// <summary>
+    /// Changes the stored model selection, serialized with the provider's own writes (such as a
+    /// token refresh) so neither overwrites the other. Nothing is written when
+    /// <paramref name="update"/> returns the state it was given.
+    /// </summary>
+    Task UpdateModelsAsync(Func<AuthState, AuthState> update, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException($"Provider '{Name}' does not store a model selection.");
+
+    /// <summary>
     /// Returns the upstream API base URL for this provider (e.g. the Copilot endpoints.api).
     /// May return null if no auth state has been established yet.
     /// </summary>

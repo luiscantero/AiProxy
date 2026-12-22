@@ -26,6 +26,13 @@ public sealed record AuthState
     /// </summary>
     public IReadOnlyDictionary<string, ModelInfo> ModelInfos { get; init; }
         = new Dictionary<string, ModelInfo>();
+
+    /// <summary>
+    /// Retired model ids and the selected model that now answers for each of them, so clients
+    /// configured with an old id keep working.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> Replacements { get; init; }
+        = new Dictionary<string, string>();
 }
 
 public sealed record ModelInfo

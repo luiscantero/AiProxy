@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using AiProxy.Storage;
 
 namespace AiProxy.Pipeline;
@@ -80,6 +81,25 @@ public static class ReasoningEffort
     /// </summary>
     public static string? MatchLevel(ModelInfo? info, string suffix, ReasoningEffortOptions options) =>
         LevelsOf(info, options).FirstOrDefault(level => string.Equals(level, suffix, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Removes <c>reasoning_effort</c> when a request moves to a model that would reject it.
+    /// A provider that reports no levels for either model is given the benefit of the doubt.
+    /// </summary>
+    public static void DropUnsupported(JsonObject request, ModelInfo? from, ModelInfo? to)
+    {
+        if (request["reasoning_effort"] is not JsonValue value || !value.TryGetValue<string>(out var level))
+        {
+            return;
+        }
+
+        var accepted = to?.ReasoningEfforts ?? [];
+        var levelsAreReported = accepted.Count > 0 || from?.ReasoningEfforts.Count > 0;
+        if (levelsAreReported && !accepted.Contains(level, StringComparer.OrdinalIgnoreCase))
+        {
+            request.Remove("reasoning_effort");
+        }
+    }
 
     private static IReadOnlyList<string> LevelsOf(ModelInfo? info, ReasoningEffortOptions options) =>
         options.Enabled && info is not null ? info.ReasoningEfforts : Array.Empty<string>();

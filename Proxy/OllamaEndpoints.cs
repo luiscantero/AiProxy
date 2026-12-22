@@ -46,9 +46,9 @@ public static partial class OllamaEndpoints
         foreach (var (provider, ids) in byProvider)
         {
             var infos = await provider.GetModelInfosAsync(cancellationToken).ConfigureAwait(false);
-            foreach (var id in ids)
+            foreach (var (id, model) in await ProviderResolver.ListPublishedAsync(provider, ids, cancellationToken).ConfigureAwait(false))
             {
-                infos.TryGetValue(id, out var info);
+                infos.TryGetValue(model, out var info);
                 var family = info?.Family is { Length: > 0 } f ? f.Replace('.', '_') : provider.Name;
 
                 // Each effort level the model accepts is published as its own model, because no
