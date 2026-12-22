@@ -1,4 +1,5 @@
 const { getCurrentWindow } = window.__TAURI__.window;
+const { t, pieces } = I18n;
 
 const NEUTRAL = "N";
 const POLL_MS = 5000;
@@ -16,28 +17,55 @@ const pinButton = document.getElementById("pin");
 const settingsToggle = document.getElementById("settings-toggle");
 const settingsForm = document.getElementById("settings");
 const baseUrlInput = document.getElementById("base-url");
+const languageSelect = document.getElementById("language");
 
 let current = null;
 let busy = false;
 let pinned = false;
-let errored = false;
+/** What the footer shows: { message, isError }. */
+let said = null;
+let reachable = false;
 let view = null;
 /** Where the proxy is and whether this app runs it: { url, hosting, local }. */
 let proxy = null;
 
 const READY_MESSAGES = {
-  gears: "Shift a gear to re-route every request to that model.",
-  models: "Checked models are offered to your editor."
+  gears: { key: "gears.ready" },
+  models: { key: "model.ready" }
 };
 
 // ----------------------------------------------------------------------
 // Rendering
 // ----------------------------------------------------------------------
 
+/** Shows a message: { key, values }, or a string that is shown as it is. */
 function say(message, isError = false) {
-  foot.textContent = message;
+  said = { message, isError };
+  foot.textContent = I18n.describe(message);
   foot.className = isError ? "foot err" : "foot";
-  errored = isError;
+}
+
+/** Shows every text in the current language. */
+function localize() {
+  document.documentElement.lang = I18n.current();
+  for (const node of document.querySelectorAll("[data-i18n]")) node.textContent = t(node.dataset.i18n);
+  for (const name of ["title", "placeholder", "aria-label"]) {
+    for (const node of document.querySelectorAll(`[data-i18n-${name}]`)) {
+      node.setAttribute(name, t(node.getAttribute(`data-i18n-${name}`)));
+    }
+  }
+
+  const chosen = languageSelect.value;
+  const platform = I18n.nameOf(I18n.resolve("", navigator.languages));
+  languageSelect.replaceChildren(
+    new Option(t("settings.automatic", { language: platform }), ""),
+    ...I18n.LANGUAGES.map(code => new Option(I18n.nameOf(code), code)));
+  languageSelect.value = chosen;
+
+  showHost();
+  if (current) render(current);
+  Models.localize();
+  if (said) say(said.message, said.isError);
 }
 
 function show(name) {
@@ -52,7 +80,12 @@ function show(name) {
 }
 
 function online(isOnline) {
-  dot.className = isOnline === null ? "dot" : isOnline ? "dot online" : "dot offline";
+  reachable = isOnline;
+  dot.className = isOnline ? "dot online" : "dot offline";
+  showHost();
+  // When a proxy on this machine is gone, for example because its console was closed, this app
+  // can run it instead.
+  takeOver.hidden = isOnline || (proxy !== null && !proxy.local);
 }
 
 function notice(html) {
@@ -90,16 +123,16 @@ function render(state) {
     const code = document.createElement("code");
     code.textContent = "Gearbox.Enabled";
     notice([
-      "Gearbox is disabled.",
+      t("gears.disabled"),
       document.createElement("br"),
-      "Set ", code, " to true in appsettings.json."
+      ...pieces("gears.enableHint", { setting: code })
     ]);
     return;
   }
 
   const gears = state.gears ?? [];
   if (gears.length === 0) {
-    notice(["No models yet.", document.createElement("br"), "Choose some on the Models tab."]);
+    notice([t("gears.empty"), document.createElement("br"), t("gears.emptyHint")]);
     return;
   }
   const selected = state.selected ?? NEUTRAL;
@@ -112,7 +145,7 @@ function render(state) {
 
   const gearLine = document.createElement("div");
   gearLine.className = "gear";
-  gearLine.append("GEAR · ");
+  gearLine.append(`${t("gears.current")} · `);
   const bold = document.createElement("b");
   bold.textContent = isNeutral ? NEUTRAL : selected;
   gearLine.append(bold);
@@ -120,7 +153,7 @@ function render(state) {
   const modelLine = document.createElement("div");
   modelLine.className = isNeutral ? "model neutral" : "model";
   modelLine.textContent = isNeutral
-    ? "Neutral · client picks the model"
+    ? t("gears.passThrough")
     : (active ? (active.model || active.label || active.position) : "—");
 
   status.append(gearLine, modelLine);
@@ -153,7 +186,7 @@ function render(state) {
   shifter.className = "shifter";
   shifter.append(
     makeRow(top),
-    cellButton(NEUTRAL, "Neutral", { active: isNeutral, neutral: true }),
+    cellButton(NEUTRAL, t("gears.neutral"), { active: isNeutral, neutral: true }),
     makeRow(bottom)
   );
 
@@ -168,19 +201,17 @@ function render(state) {
 async function ensureProxy() {
   try {
     proxy = await invoke("ensure_proxy");
+    online(true);
   } catch (e) {
     proxy = null;
     online(false);
-    say(String(e), true);
+    say(e, true);
   }
-  showHost(proxy !== null);
 }
 
-function showHost(reachable) {
-  host.textContent = !proxy ? ""
-    : !reachable ? `The proxy at ${proxy.url} is not running.`
-    : proxy.hosting ? `This app runs the proxy at ${proxy.url}. Closing it stops the proxy.`
-    : `Connected to the proxy at ${proxy.url}.`;
+function showHost() {
+  const key = !reachable ? "host.stopped" : proxy?.hosting ? "host.running" : "host.connected";
+  host.textContent = proxy ? t(key, { url: proxy.url }) : "";
 }
 
 async function refresh(quiet = false) {
@@ -192,17 +223,12 @@ async function refresh(quiet = false) {
     const noGears = !current.enabled || current.gears.length === 0;
     if (!view) show(Models.needsAttention() || noGears ? "models" : "gears");
     online(true);
-    showHost(true);
-    takeOver.hidden = true;
     // A quiet poll leaves the footer alone, except when it is still showing a stale
     // error from a previous failure — the proxy is clearly back now.
-    if (!quiet || errored) say(READY_MESSAGES[view]);
+    if (!quiet || said?.isError) say(READY_MESSAGES[view]);
   } catch (e) {
     online(false);
-    say(String(e), true);
-    // The proxy this app was connected to is gone, for example because its console was closed.
-    showHost(false);
-    takeOver.hidden = proxy !== null && !proxy.local;
+    say(e, true);
   }
 }
 
@@ -213,10 +239,10 @@ async function shift(position) {
   try {
     render(await invoke("shift", { position }));
     online(true);
-    say(`Engaged ${position}.`);
+    say({ key: "gears.engaged", values: { position } });
   } catch (e) {
     online(false);
-    say(String(e), true);
+    say(e, true);
   } finally {
     busy = false;
     if (current) render(current);
@@ -241,30 +267,45 @@ pinButton.addEventListener("click", async () => {
   await getCurrentWindow().setAlwaysOnTop(pinned);
 });
 
+function showSettings(visible) {
+  settingsForm.hidden = !visible;
+  settingsToggle.classList.toggle("on", visible);
+  settingsToggle.setAttribute("aria-expanded", String(visible));
+}
+
 settingsToggle.addEventListener("click", () => {
-  settingsForm.hidden = !settingsForm.hidden;
-  settingsToggle.classList.toggle("on", !settingsForm.hidden);
-  if (!settingsForm.hidden) baseUrlInput.focus();
+  showSettings(settingsForm.hidden);
+  if (!settingsForm.hidden) languageSelect.focus();
+});
+
+languageSelect.addEventListener("change", async () => {
+  try {
+    await I18n.use(languageSelect.value);
+    localize();
+    await invoke("save_language", { language: languageSelect.value });
+    say({ key: "settings.saved" });
+  } catch (e) {
+    say(e, true);
+  }
 });
 
 settingsForm.addEventListener("submit", async event => {
   event.preventDefault();
   try {
-    const saved = await invoke("save_settings", { baseUrl: baseUrlInput.value });
+    const saved = await invoke("save_address", { baseUrl: baseUrlInput.value });
     baseUrlInput.value = saved.baseUrl;
-    settingsForm.hidden = true;
-    settingsToggle.classList.remove("on");
+    showSettings(false);
     await ensureProxy();
     if (proxy) await refresh();
   } catch (e) {
-    say(String(e), true);
+    say(e, true);
   }
 });
 
 // Number keys engage a gear, N returns to Neutral. Unknown positions are ignored rather than
 // sent to the proxy just to come back as a 404.
 document.addEventListener("keydown", event => {
-  if (view !== "gears" || event.target === baseUrlInput || !current?.enabled) return;
+  if (view !== "gears" || event.target.closest("input, select") || !current?.enabled) return;
   const key = event.key.toUpperCase();
   const known = key === NEUTRAL
     || (current.gears ?? []).some(g => g.position.toUpperCase() === key);
@@ -274,9 +315,12 @@ document.addEventListener("keydown", event => {
 async function start() {
   const settings = await invoke("load_settings");
   baseUrlInput.value = settings.baseUrl;
+  await I18n.use(settings.language);
+  localize();
+  languageSelect.value = I18n.LANGUAGES.includes(settings.language) ? settings.language : "";
+  say({ key: "app.connecting" });
   await ensureProxy();
   if (proxy) await refresh();
-  else takeOver.hidden = false;
   setInterval(() => refresh(true), POLL_MS);
 }
 

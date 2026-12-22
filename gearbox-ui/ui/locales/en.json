@@ -1,0 +1,91 @@
+{
+  "app": {
+    "pin": "PIN",
+    "pinHint": "Keep on top",
+    "settingsHint": "Settings",
+    "connecting": "Connecting…"
+  },
+  "host": {
+    "running": "This app runs the proxy at {url}. Closing it stops the proxy.",
+    "connected": "Connected to the proxy at {url}.",
+    "stopped": "The proxy at {url} is not running.",
+    "start": "Start the proxy here"
+  },
+  "settings": {
+    "language": "Language",
+    "automatic": "Automatic ({language})",
+    "address": "Proxy address",
+    "addressHint": "from appsettings.json",
+    "save": "Save",
+    "saved": "Settings saved."
+  },
+  "gears": {
+    "tab": "Gears",
+    "ready": "Shift a gear to re-route every request to that model.",
+    "current": "GEAR",
+    "neutral": "Neutral",
+    "passThrough": "Neutral · client picks the model",
+    "engaged": "Engaged {position}.",
+    "disabled": "The gearbox is disabled.",
+    "enableHint": "Set {setting} to true in appsettings.json.",
+    "empty": "No models yet.",
+    "emptyHint": "Choose some on the Models tab."
+  },
+  "model": {
+    "tab": "Models",
+    "ready": "Checked models are offered to your editor.",
+    "pending": {
+      "one": "{count} model needs a decision",
+      "other": "{count} models need a decision"
+    },
+    "filter": "Filter models",
+    "refresh": "Refresh",
+    "refreshHint": "Read the providers' model lists again",
+    "refreshing": "Reading the model lists…",
+    "refreshed": "The model lists are up to date.",
+    "listFailed": "Could not read the model list: {detail}",
+    "noMatch": "No matching models.",
+    "gone": "{model} is no longer available",
+    "familyGone": "{provider} no longer offers any {family} models.",
+    "noNewer": "There is no newer version.",
+    "decide": "Choose any other model to answer under the old name, or remove it.",
+    "choose": "Choose a model…",
+    "standIn": "Model to use instead of {model}",
+    "related": "Other {family} models",
+    "inUse": "Models you use",
+    "more": "More models",
+    "add": "Added {model}.",
+    "remove": "Remove",
+    "removeHint": "Stop offering {model}",
+    "removed": "Removed {model}.",
+    "removedWith": "Removed {model}, and {others} with it.",
+    "lastOne": "At least one model has to stay selected.",
+    "replacedHeading": "Replaced",
+    "replaced": "{to} now answers for {from}.",
+    "forgetHint": "Stop accepting {model}",
+    "forgotten": "{model} is no longer accepted."
+  },
+  "connect": {
+    "heading": "Not connected",
+    "button": "Connect",
+    "waiting": "Waiting…",
+    "apiKey": "API key for {provider}",
+    "code": "Enter this code at {url}, which has opened in your browser: {code}",
+    "done": "Connected to {provider}. Now check the models you want to use."
+  },
+  "errors": {
+    "configuration": "The proxy cannot start. {detail}",
+    "portInUse": "Another program already uses {url}. Ollama uses the same port by default. Stop it, or choose another address in the settings.",
+    "startFailed": "The proxy cannot start: {detail}",
+    "timeout": "The proxy at {url} did not respond in time.",
+    "unreachable": "Could not reach the proxy at {url}.",
+    "outdated": "This proxy is an older version. Update it, or close it to run the proxy here.",
+    "unexpected": "Unexpected response from the proxy: {detail}",
+    "invalidAddress": "This is not a valid address: {detail}",
+    "saveFailed": "Could not save the settings: {detail}",
+    "signInFailed": "Signing in failed: {detail}",
+    "keyMissing": "Enter an API key.",
+    "connectFailed": "Could not connect to {provider}: {detail}",
+    "providerUnknown": "{provider} is not in this app's appsettings.json."
+  }
+}

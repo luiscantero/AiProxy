@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use aiproxy_core::auth::{self, AuthProvider, DeviceCode};
+use aiproxy_core::error::ProxyError;
 use aiproxy_core::models::resolver::list_all;
 use aiproxy_core::options::{self, AiProxyOptions};
 use aiproxy_core::server::{self, App, Occupant, Server, StartError};
@@ -30,6 +31,8 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 struct Settings {
     /// Empty means the address from `appsettings.json`.
     base_url: String,
+    /// Empty means the language of the platform.
+    language: String,
 }
 
 struct Desktop {
@@ -61,14 +64,33 @@ struct ProxyStatus {
     local: bool,
 }
 
-type Answer<T> = Result<T, String>;
+type Answer<T> = Result<T, Failure>;
+
+/// What went wrong, in a form the page can show in the user's language.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Failure {
+    /// A text from `ui/locales` and the values for its placeholders.
+    Known { key: &'static str, values: Value },
+    /// The proxy's own words.
+    Text(String),
+}
+
+fn failure(key: &'static str, values: Value) -> Failure {
+    Failure::Known { key, values }
+}
+
+/// A failure with a technical reason, which is not translated.
+fn because(key: &'static str, reason: impl std::fmt::Display) -> Failure {
+    failure(key, json!({ "detail": reason.to_string() }))
+}
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Desktop {
-    fn new(settings_path: PathBuf) -> Answer<Self> {
+    fn new(settings_path: PathBuf) -> Result<Self, Box<dyn std::error::Error>> {
         let (mut options, configuration_error) = match options::load() {
             Ok((options, _)) => (options, None),
             Err(message) => (AiProxyOptions::default(), Some(message)),
@@ -76,7 +98,7 @@ impl Desktop {
         // Shifting gears is what this app is for. Neutral changes nothing until a gear is engaged.
         options.gearbox.enabled = true;
         let configured_url = options.listen_url.clone();
-        let engine = App::new(options).map_err(|e| e.to_string())?;
+        let engine = App::new(options)?;
         engine.prepare();
 
         // A missing or damaged file is not worth failing over; the address can be set again.
@@ -88,7 +110,7 @@ impl Desktop {
             settings: Mutex::new(settings.unwrap_or_default()),
             settings_path,
             // The proxy is addressed directly, never through a corporate web proxy.
-            http: reqwest::Client::builder().timeout(TIMEOUT).no_proxy().build().map_err(|e| e.to_string())?,
+            http: reqwest::Client::builder().timeout(TIMEOUT).no_proxy().build()?,
             hosted: Default::default(),
             sign_in: Default::default(),
         })
@@ -113,7 +135,7 @@ impl Desktop {
         }
         if hosted.is_none() && local {
             if let Some(message) = &self.configuration_error {
-                return Err(message.clone());
+                return Err(because("errors.configuration", message));
             }
             *hosted = self.host(&url).await?;
         }
@@ -134,34 +156,37 @@ impl Desktop {
             }
             Err(StartError::AddressInUse(_)) => match server::occupant(url).await {
                 Occupant::AiProxy => Ok(None),
-                _ => Err(format!(
-                    "Another program already uses {url}. Ollama uses the same port by default. Stop it, or choose \
-                     another address under URL."
-                )),
+                _ => Err(failure("errors.portInUse", json!({ "url": url }))),
             },
-            Err(error) => Err(error.to_string()),
+            Err(error) => Err(because("errors.startFailed", error)),
         }
     }
 
     async fn send(&self, request: reqwest::RequestBuilder) -> Answer<Value> {
         let response = request.send().await.map_err(|error| {
-            let url = self.url();
-            if error.is_timeout() {
-                format!("The proxy at {url} did not respond in time.")
-            } else {
-                format!("Could not reach the proxy at {url}.")
-            }
+            let key = if error.is_timeout() { "errors.timeout" } else { "errors.unreachable" };
+            failure(key, json!({ "url": self.url() }))
         })?;
         let status = response.status();
         let body = response.json::<Value>().await;
         if status == reqwest::StatusCode::NOT_FOUND && body.is_err() {
-            return Err("This proxy is an older version. Update it, or close it to run the proxy here.".into());
+            return Err(failure("errors.outdated", json!({})));
         }
-        let body = body.map_err(|e| format!("Unexpected response from the proxy: {e}"))?;
+        let body = body.map_err(|e| because("errors.unexpected", e))?;
         if status.is_success() {
             return Ok(body);
         }
-        Err(body["error"].as_str().map_or_else(|| status.to_string(), str::to_string))
+        Err(Failure::Text(body["error"].as_str().map_or_else(|| status.to_string(), str::to_string)))
+    }
+
+    fn change_settings(&self, change: impl FnOnce(&mut Settings)) -> Answer<()> {
+        let mut settings = lock(&self.settings);
+        let mut changed = settings.clone();
+        change(&mut changed);
+        let text = serde_json::to_string_pretty(&changed).map_err(|e| because("errors.saveFailed", e))?;
+        fs::write(&self.settings_path, text).map_err(|e| because("errors.saveFailed", e))?;
+        *settings = changed;
+        Ok(())
     }
 
     async fn get(&self, path: &str) -> Answer<Value> {
@@ -175,23 +200,25 @@ impl Desktop {
 
 #[tauri::command]
 fn load_settings(desktop: State<'_, Desktop>) -> Settings {
-    Settings { base_url: desktop.url() }
+    Settings { base_url: desktop.url(), language: lock(&desktop.settings).language.clone() }
 }
 
 #[tauri::command]
-fn save_settings(base_url: String, desktop: State<'_, Desktop>) -> Answer<Settings> {
+fn save_language(language: String, desktop: State<'_, Desktop>) -> Answer<()> {
+    desktop.change_settings(|settings| settings.language = language)
+}
+
+#[tauri::command]
+fn save_address(base_url: String, desktop: State<'_, Desktop>) -> Answer<Settings> {
     let mut url = base_url.trim().trim_end_matches('/').to_string();
     if url == server::client_url(&desktop.configured_url) {
         // Keep following appsettings.json.
         url.clear();
     }
     if !url.is_empty() {
-        reqwest::Url::parse(&url).map_err(|e| format!("Invalid proxy URL: {e}"))?;
+        reqwest::Url::parse(&url).map_err(|e| because("errors.invalidAddress", e))?;
     }
-    let settings = Settings { base_url: url };
-    let text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
-    fs::write(&desktop.settings_path, text).map_err(|e| format!("Could not save settings: {e}"))?;
-    *lock(&desktop.settings) = settings;
+    desktop.change_settings(|settings| settings.base_url = url)?;
     Ok(load_settings(desktop))
 }
 
@@ -239,7 +266,7 @@ async fn forget_model(provider: String, from: String, desktop: State<'_, Desktop
 /// Starts signing in to GitHub Copilot and opens the page where the returned code is entered.
 #[tauri::command]
 async fn begin_sign_in(desktop: State<'_, Desktop>) -> Answer<Value> {
-    let code = desktop.engine.copilot.begin_sign_in().await.map_err(|e| e.to_string())?;
+    let code = desktop.engine.copilot.begin_sign_in().await.map_err(|e| because("errors.signInFailed", e))?;
     auth::open_browser(&code.verification_uri);
     let shown = json!({ "userCode": code.user_code, "verificationUri": code.verification_uri });
     *lock(&desktop.sign_in) = Some(code);
@@ -249,19 +276,21 @@ async fn begin_sign_in(desktop: State<'_, Desktop>) -> Answer<Value> {
 /// Waits until the code has been entered.
 #[tauri::command]
 async fn finish_sign_in(desktop: State<'_, Desktop>) -> Answer<()> {
-    let code = lock(&desktop.sign_in).take().ok_or("Start signing in first.")?;
-    desktop.engine.copilot.finish_sign_in(&code).await.map_err(|e| e.to_string())
+    let code = lock(&desktop.sign_in).take().ok_or_else(|| because("errors.signInFailed", "no code"))?;
+    desktop.engine.copilot.finish_sign_in(&code).await.map_err(|e| because("errors.signInFailed", e))
 }
 
 #[tauri::command]
 async fn connect_with_key(provider: String, key: String, desktop: State<'_, Desktop>) -> Answer<()> {
     let key = key.trim();
     if key.is_empty() {
-        return Err("Enter an API key.".into());
+        return Err(failure("errors.keyMissing", json!({})));
     }
     let found = desktop.engine.compatible.iter().find(|p| p.name() == provider);
-    let found = found.ok_or_else(|| format!("'{provider}' is not in this app's appsettings.json."))?;
-    found.connect(key).await.map_err(|e| e.to_string())
+    let found = found.ok_or_else(|| failure("errors.providerUnknown", json!({ "provider": provider })))?;
+    let failed =
+        |e: ProxyError| failure("errors.connectFailed", json!({ "provider": provider, "detail": e.to_string() }));
+    found.connect(key).await.map_err(failed)
 }
 
 fn main() {
@@ -274,7 +303,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             load_settings,
-            save_settings,
+            save_language,
+            save_address,
             ensure_proxy,
             fetch_state,
             shift,

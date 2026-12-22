@@ -1,0 +1,91 @@
+{
+  "app": {
+    "pin": "FIJAR",
+    "pinHint": "Mantener siempre visible",
+    "settingsHint": "Configuración",
+    "connecting": "Conectando…"
+  },
+  "host": {
+    "running": "Esta aplicación ejecuta el proxy en {url}. Al cerrarla, el proxy se detiene.",
+    "connected": "Conectado al proxy en {url}.",
+    "stopped": "El proxy en {url} no está en ejecución.",
+    "start": "Iniciar el proxy aquí"
+  },
+  "settings": {
+    "language": "Idioma",
+    "automatic": "Automático ({language})",
+    "address": "Dirección del proxy",
+    "addressHint": "de appsettings.json",
+    "save": "Guardar",
+    "saved": "Configuración guardada."
+  },
+  "gears": {
+    "tab": "Marchas",
+    "ready": "Elige una marcha para enviar todas las solicitudes a ese modelo.",
+    "current": "MARCHA",
+    "neutral": "Punto muerto",
+    "passThrough": "Punto muerto · el cliente elige el modelo",
+    "engaged": "Marcha {position} puesta.",
+    "disabled": "La caja de cambios está desactivada.",
+    "enableHint": "Pon {setting} en true en appsettings.json.",
+    "empty": "Todavía no hay modelos.",
+    "emptyHint": "Elige alguno en la pestaña Modelos."
+  },
+  "model": {
+    "tab": "Modelos",
+    "ready": "Los modelos marcados se ofrecen en tu editor.",
+    "pending": {
+      "one": "{count} modelo necesita una decisión",
+      "other": "{count} modelos necesitan una decisión"
+    },
+    "filter": "Filtrar modelos",
+    "refresh": "Actualizar",
+    "refreshHint": "Volver a leer las listas de modelos de los proveedores",
+    "refreshing": "Leyendo las listas de modelos…",
+    "refreshed": "Las listas de modelos están al día.",
+    "listFailed": "No se pudo leer la lista de modelos: {detail}",
+    "noMatch": "Ningún modelo coincide.",
+    "gone": "{model} ya no está disponible",
+    "familyGone": "{provider} ya no ofrece ningún modelo {family}.",
+    "noNewer": "No hay ninguna versión más reciente.",
+    "decide": "Elige otro modelo que responda con el nombre antiguo o quítalo.",
+    "choose": "Elige un modelo…",
+    "standIn": "Modelo que sustituye a {model}",
+    "related": "Otros modelos {family}",
+    "inUse": "Modelos que usas",
+    "more": "Más modelos",
+    "add": "Se añadió {model}.",
+    "remove": "Quitar",
+    "removeHint": "Dejar de ofrecer {model}",
+    "removed": "Se quitó {model}.",
+    "removedWith": "Se quitó {model} y, con él, {others}.",
+    "lastOne": "Debe quedar al menos un modelo seleccionado.",
+    "replacedHeading": "Sustituidos",
+    "replaced": "{to} responde ahora en lugar de {from}.",
+    "forgetHint": "Dejar de aceptar {model}",
+    "forgotten": "{model} ya no se acepta."
+  },
+  "connect": {
+    "heading": "Sin conectar",
+    "button": "Conectar",
+    "waiting": "Esperando…",
+    "apiKey": "Clave de API de {provider}",
+    "code": "Introduce este código en {url}, que se ha abierto en tu navegador: {code}",
+    "done": "Conectado a {provider}. Ahora marca los modelos que quieras usar."
+  },
+  "errors": {
+    "configuration": "El proxy no puede iniciarse. {detail}",
+    "portInUse": "Otro programa ya usa {url}. Ollama usa el mismo puerto de forma predeterminada. Ciérralo o elige otra dirección en la configuración.",
+    "startFailed": "El proxy no puede iniciarse: {detail}",
+    "timeout": "El proxy en {url} no respondió a tiempo.",
+    "unreachable": "No se pudo acceder al proxy en {url}.",
+    "outdated": "Este proxy es una versión anterior. Actualízalo o ciérralo para ejecutar el proxy aquí.",
+    "unexpected": "Respuesta inesperada del proxy: {detail}",
+    "invalidAddress": "Esta dirección no es válida: {detail}",
+    "saveFailed": "No se pudo guardar la configuración: {detail}",
+    "signInFailed": "No se pudo iniciar sesión: {detail}",
+    "keyMissing": "Introduce una clave de API.",
+    "connectFailed": "No se pudo conectar con {provider}: {detail}",
+    "providerUnknown": "{provider} no está en el appsettings.json de esta aplicación."
+  }
+}

@@ -20,8 +20,8 @@ At startup the app tries to listen at the proxy's address.
 * **Another program is there**, such as Ollama: the app says so. Stop that program or change the
   address.
 
-The line below the title shows which case applies. If the address under **URL** is on another machine,
-the app only connects.
+The line below the title shows which case applies. If the address in the settings is on another
+machine, the app only connects.
 
 Either way, the app talks to the proxy over HTTP:
 
@@ -43,8 +43,10 @@ go through the proxy: the login is stored on this machine, where every AiProxy p
   model choice is honored).
 * Number keys shift; `N` returns to Neutral.
 * **PIN** keeps the window on top of the editor.
-* **URL** sets the proxy address. Leave it empty to use `ListenUrl` from
-  [appsettings.json](../appsettings.json). It is saved to `settings.json` in the app config dir.
+* The **gear icon** opens the settings, which are saved to `settings.json` in the app config dir:
+  * **Language:** English, German, or Spanish. *Automatic* follows Windows and uses English when
+    Windows is in another language.
+  * **Proxy address:** leave it empty to use `ListenUrl` from [appsettings.json](../appsettings.json).
 * The window re-polls every 5 seconds, so gears shifted from the browser UI show up here too.
 
 When the app runs the proxy, the gearbox is always on. When it connects to one whose configuration
@@ -76,7 +78,7 @@ says `Gearbox.Enabled: false`, the Gears tab says so and the window opens on Mod
 | WebView2 runtime              | preinstalled on Windows 11                                                                                                                                                                               |
 | Tauri CLI                     | only for the installer and icons: `cargo install tauri-cli --version "^2.0" --locked`                                                                                                                                                      |
 
-Node is only needed to regenerate the icon, and only from the standard library — there are no npm
+Node is only needed for the language tests and to regenerate the icon, and only its standard library — there are no npm
 dependencies.
 
 > `LNK1104: cannot open file 'msvcrt.lib'` means the C++ component above is missing: `rustc` found a
@@ -111,11 +113,27 @@ node tools/make-icon.mjs
 cargo tauri icon icon-source.png
 ```
 
+## Languages
+
+Every language is one JSON file in [ui/locales/](ui/locales). To add one, translate a copy of
+[en.json](ui/locales/en.json) and add its code to `LANGUAGES` in [i18n.js](ui/i18n.js). Texts may
+contain `{placeholders}` and plural forms (`one`, `other`, ...). Technical details inside an error,
+such as an answer from a provider, stay in English.
+
+The tests need Node, but no packages. They check that every language has the same texts and
+placeholders as English, that the code uses exactly the texts that exist, and that the right
+language is detected. Run them from the repository root:
+
+```powershell
+node --test gearbox-ui/tests/i18n.test.mjs
+```
+
 ## Layout
 
 | Path                                  | What                                               |
 | ------------------------------------- | -------------------------------------------------- |
 | `ui/`                                 | the whole frontend: static HTML/CSS/JS, no bundler |
+| `ui/locales/`                         | the texts, one file per language                   |
 | `src-tauri/src/main.rs`               | hosting the proxy, and the page's commands         |
 | `src-tauri/tauri.conf.json`           | window, CSP, bundle                                |
 | `src-tauri/capabilities/default.json` | granted permissions                                |

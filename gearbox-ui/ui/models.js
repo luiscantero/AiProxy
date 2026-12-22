@@ -31,7 +31,7 @@ const Models = (() => {
     return node;
   }
 
-  const tokens = n => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1000)}K`;
+  const tokens = n => n >= 1e6 ? `${I18n.number(n / 1e6)}M` : `${Math.round(n / 1000)}K`;
   const retired = provider => provider.models.filter(m => m.selected && m.retired);
   const usable = provider => provider.models.filter(m => !m.retired);
   const needsAttention = () => (state?.providers ?? []).some(p => retired(p).length > 0);
@@ -52,17 +52,17 @@ const Models = (() => {
     const related = models.filter(m => familyOf(m.id) === family);
     const others = models.filter(m => familyOf(m.id) !== family);
     return [
-      [`Other ${family} models`, related],
-      ["Models you use", others.filter(m => m.selected)],
-      ["More models", others.filter(m => !m.selected)]
+      [t("model.related", { family }), related],
+      [t("model.inUse"), others.filter(m => m.selected)],
+      [t("model.more"), others.filter(m => !m.selected)]
     ].filter(([, group]) => group.length > 0);
   }
 
   function modelPicker(provider, from, chosen) {
     const select = element("select", "input");
-    select.setAttribute("aria-label", `Model to use instead of ${from}`);
+    select.setAttribute("aria-label", t("model.standIn", { model: from }));
     if (!chosen) {
-      const placeholder = new Option("Choose a model…", "", true, true);
+      const placeholder = new Option(t("model.choose"), "", true, true);
       placeholder.disabled = true;
       select.add(placeholder);
     }
@@ -76,37 +76,39 @@ const Models = (() => {
     select.addEventListener("change", () => change(
       "replace_model",
       { provider: provider.name, from, to: select.value },
-      `${select.value} now answers for ${from}.`));
+      { key: "model.replaced", values: { from, to: select.value } }));
     return select;
   }
 
   function removeModel(provider, model) {
-    const dropped = provider.replacements.filter(r => r.to === model.id).map(r => r.from);
+    if (provider.models.filter(m => m.selected).length === 1) {
+      say({ key: "model.lastOne" }, true);
+      render(state, true); // puts the check mark back
+      return;
+    }
+    const others = provider.replacements.filter(r => r.to === model.id).map(r => r.from).join(", ");
     change(
       "select_model",
       { provider: provider.name, model: model.id, selected: false },
-      dropped.length > 0
-        ? `Removed ${model.id}, and ${dropped.join(", ")} with it.`
-        : `Removed ${model.id}.`);
+      { key: others ? "model.removedWith" : "model.removed", values: { model: model.id, others } });
   }
 
   function alertCard(provider, model) {
     const family = familyOf(model.id);
     const familyIsGone = !usable(provider).some(m => familyOf(m.id) === family);
     const reason = familyIsGone
-      ? `${provider.name} no longer offers any ${family} models.`
-      : "It has no newer version.";
+      ? t("model.familyGone", { provider: provider.name, family })
+      : t("model.noNewer");
 
-    const remove = element("button", "save", "Remove");
+    const remove = element("button", "save", t("model.remove"));
     remove.type = "button";
-    remove.title = `Stop offering ${model.id}`;
+    remove.title = t("model.removeHint", { model: model.id });
     remove.disabled = busy;
     remove.addEventListener("click", () => removeModel(provider, model));
 
     return element("div", "alert",
-      element("div", "alert-title", element("b", "", model.id), " is no longer available"),
-      element("div", "alert-text",
-        `${reason} Choose any other model to answer under the old name, or remove it.`),
+      element("div", "alert-title", ...pieces("model.gone", { model: element("b", "", model.id) })),
+      element("div", "alert-text", `${reason} ${t("model.decide")}`),
       element("div", "alert-row", modelPicker(provider, model.id, null), remove));
   }
 
@@ -118,11 +120,11 @@ const Models = (() => {
   function replacementRow(provider, { from, to }) {
     const remove = element("button", "remove", "×");
     remove.type = "button";
-    remove.title = `Stop accepting ${from}`;
+    remove.title = t("model.forgetHint", { model: from });
     remove.setAttribute("aria-label", remove.title);
     remove.disabled = busy;
     remove.addEventListener("click", () => change(
-      "forget_model", { provider: provider.name, from }, `${from} is no longer accepted.`));
+      "forget_model", { provider: provider.name, from }, { key: "model.forgotten", values: { model: from } }));
 
     const name = element("div", "old", from);
     name.title = from;
@@ -139,7 +141,7 @@ const Models = (() => {
       ? change(
         "select_model",
         { provider: provider.name, model: model.id, selected: true },
-        `Added ${model.id}.`)
+        { key: "model.add", values: { model: model.id } })
       : removeModel(provider, model));
 
     const name = element("span", "model-id", model.id);
@@ -170,13 +172,13 @@ const Models = (() => {
 
   async function connected(provider) {
     connecting = null;
-    await change("refresh_models", {}, `Connected to ${provider.name}. Now check the models you want to use.`);
+    await change("refresh_models", {}, { key: "connect.done", values: { provider: provider.name } });
   }
 
   function failed(error) {
     connecting = null;
     renderList();
-    say(String(error), true);
+    say(error, true);
   }
 
   function connectRow(provider) {
@@ -186,9 +188,9 @@ const Models = (() => {
     if (active && provider.signIn === "apiKey") {
       const key = element("input", "input");
       key.type = "password";
-      key.placeholder = `API key for ${provider.name}`;
+      key.placeholder = t("connect.apiKey", { provider: provider.name });
       key.setAttribute("aria-label", key.placeholder);
-      const save = element("button", "save", "Connect");
+      const save = element("button", "save", t("connect.button"));
       save.type = "submit";
       const form = element("form", "connect-row", key, save);
       form.addEventListener("submit", async event => {
@@ -205,15 +207,15 @@ const Models = (() => {
       return row;
     }
 
-    const button = element("button", "save", active ? "Waiting…" : "Connect");
+    const button = element("button", "save", t(active ? "connect.waiting" : "connect.button"));
     button.type = "button";
     button.disabled = connecting !== null;
     button.addEventListener("click", () => connect(provider));
     row.append(element("div", "connect-row", element("span", "", provider.name), button));
     if (active && connecting.code) {
       const { userCode, verificationUri } = connecting.code;
-      row.append(element("p", "code", `Enter this code at ${verificationUri}, which has opened in your browser: `,
-        element("b", "", userCode)));
+      row.append(element("p", "code",
+        ...pieces("connect.code", { url: verificationUri, code: element("b", "", userCode) })));
     }
     return row;
   }
@@ -225,25 +227,25 @@ const Models = (() => {
     const sections = state.providers.filter(p => p.connected || p.models.length > 0).map(provider => {
       const section = element("section", "provider", element("h2", "", provider.name));
       if (provider.error) {
-        section.append(element("div", "provider-error", `Could not read the model list: ${provider.error}`));
+        section.append(element("div", "provider-error", t("model.listFailed", { detail: provider.error })));
       }
       if (provider.replacements.length > 0) {
-        section.append(element("h3", "", "Replaced"),
+        section.append(element("h3", "", t("model.replacedHeading")),
           ...provider.replacements.map(r => replacementRow(provider, r)),
-          element("h3", "", "Models"));
+          element("h3", "", t("model.tab")));
       }
       const models = usable(provider)
         .sort((a, b) => place(provider, a) - place(provider, b))
         .filter(matches);
       section.append(...models.map(m => modelRow(provider, m)));
-      if (models.length === 0 && !provider.error) section.append(element("div", "empty", "No matching models."));
+      if (models.length === 0 && !provider.error) section.append(element("div", "empty", t("model.noMatch")));
       return section;
     });
 
     // The login is stored on this machine, so it only helps a proxy that runs here.
     const others = proxy?.local ? state.providers.filter(p => !p.connected) : [];
     if (others.length > 0) {
-      sections.push(element("section", "provider", element("h2", "", "Not connected"), ...others.map(connectRow)));
+      sections.push(element("section", "provider", element("h2", "", t("connect.heading")), ...others.map(connectRow)));
     }
     list.replaceChildren(...sections);
   }
@@ -259,7 +261,7 @@ const Models = (() => {
     const count = state.providers.reduce((sum, p) => sum + retired(p).length, 0);
     badge.hidden = count === 0;
     badge.textContent = String(count);
-    badge.title = `${count} model(s) need a decision`;
+    badge.title = t("model.pending", { count });
 
     renderAttention();
     renderList();
@@ -281,7 +283,7 @@ const Models = (() => {
       state = await invoke(command, args);
       say(message);
     } catch (e) {
-      say(String(e), true);
+      say(e, true);
     } finally {
       busy = false;
       refreshButton.disabled = false;
@@ -292,9 +294,13 @@ const Models = (() => {
   filter.addEventListener("input", () => { if (state) renderList(); });
   refreshButton.addEventListener("click", () => {
     if (!state) return;
-    say("Reading the model lists…");
-    change("refresh_models", {}, "Model lists are up to date.");
+    say({ key: "model.refreshing" });
+    change("refresh_models", {}, { key: "model.refreshed" });
   });
 
-  return { panel, load, needsAttention };
+  function localize() {
+    if (state) render(state, true);
+  }
+
+  return { panel, load, needsAttention, localize };
 })();

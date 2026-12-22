@@ -1,0 +1,91 @@
+{
+  "app": {
+    "pin": "PIN",
+    "pinHint": "Im Vordergrund halten",
+    "settingsHint": "Einstellungen",
+    "connecting": "Verbindung wird hergestellt…"
+  },
+  "host": {
+    "running": "Diese App führt den Proxy unter {url} aus. Beim Schließen wird er beendet.",
+    "connected": "Mit dem Proxy unter {url} verbunden.",
+    "stopped": "Der Proxy unter {url} läuft nicht.",
+    "start": "Proxy hier starten"
+  },
+  "settings": {
+    "language": "Sprache",
+    "automatic": "Automatisch ({language})",
+    "address": "Proxy-Adresse",
+    "addressHint": "aus appsettings.json",
+    "save": "Speichern",
+    "saved": "Einstellungen gespeichert."
+  },
+  "gears": {
+    "tab": "Gänge",
+    "ready": "Legen Sie einen Gang ein, um alle Anfragen an dieses Modell zu leiten.",
+    "current": "GANG",
+    "neutral": "Leerlauf",
+    "passThrough": "Leerlauf · der Client wählt das Modell",
+    "engaged": "Gang {position} eingelegt.",
+    "disabled": "Das Getriebe ist deaktiviert.",
+    "enableHint": "Setzen Sie {setting} in appsettings.json auf true.",
+    "empty": "Noch keine Modelle.",
+    "emptyHint": "Wählen Sie welche im Tab „Modelle“ aus."
+  },
+  "model": {
+    "tab": "Modelle",
+    "ready": "Angehakte Modelle stehen in Ihrem Editor zur Auswahl.",
+    "pending": {
+      "one": "Für {count} Modell ist eine Entscheidung nötig",
+      "other": "Für {count} Modelle ist eine Entscheidung nötig"
+    },
+    "filter": "Modelle filtern",
+    "refresh": "Aktualisieren",
+    "refreshHint": "Modelllisten der Anbieter neu einlesen",
+    "refreshing": "Modelllisten werden eingelesen…",
+    "refreshed": "Die Modelllisten sind aktuell.",
+    "listFailed": "Die Modellliste konnte nicht gelesen werden: {detail}",
+    "noMatch": "Keine passenden Modelle.",
+    "gone": "{model} ist nicht mehr verfügbar",
+    "familyGone": "{provider} bietet keine {family}-Modelle mehr an.",
+    "noNewer": "Es gibt keine neuere Version.",
+    "decide": "Wählen Sie ein anderes Modell, das unter dem alten Namen antwortet, oder entfernen Sie es.",
+    "choose": "Modell wählen…",
+    "standIn": "Modell anstelle von {model}",
+    "related": "Andere {family}-Modelle",
+    "inUse": "Verwendete Modelle",
+    "more": "Weitere Modelle",
+    "add": "{model} hinzugefügt.",
+    "remove": "Entfernen",
+    "removeHint": "{model} nicht mehr anbieten",
+    "removed": "{model} entfernt.",
+    "removedWith": "{model} entfernt, und damit auch {others}.",
+    "lastOne": "Mindestens ein Modell muss ausgewählt bleiben.",
+    "replacedHeading": "Ersetzt",
+    "replaced": "{to} antwortet jetzt anstelle von {from}.",
+    "forgetHint": "{model} nicht mehr akzeptieren",
+    "forgotten": "{model} wird nicht mehr akzeptiert."
+  },
+  "connect": {
+    "heading": "Nicht verbunden",
+    "button": "Verbinden",
+    "waiting": "Warten…",
+    "apiKey": "API-Schlüssel für {provider}",
+    "code": "Geben Sie diesen Code unter {url} ein. Die Seite wurde in Ihrem Browser geöffnet: {code}",
+    "done": "Mit {provider} verbunden. Haken Sie jetzt die gewünschten Modelle an."
+  },
+  "errors": {
+    "configuration": "Der Proxy kann nicht starten. {detail}",
+    "portInUse": "Ein anderes Programm verwendet bereits {url}. Ollama nutzt standardmäßig denselben Port. Beenden Sie es, oder wählen Sie in den Einstellungen eine andere Adresse.",
+    "startFailed": "Der Proxy kann nicht starten: {detail}",
+    "timeout": "Der Proxy unter {url} hat nicht rechtzeitig geantwortet.",
+    "unreachable": "Der Proxy unter {url} ist nicht erreichbar.",
+    "outdated": "Dieser Proxy ist eine ältere Version. Aktualisieren Sie ihn, oder beenden Sie ihn, um den Proxy hier auszuführen.",
+    "unexpected": "Unerwartete Antwort vom Proxy: {detail}",
+    "invalidAddress": "Das ist keine gültige Adresse: {detail}",
+    "saveFailed": "Die Einstellungen konnten nicht gespeichert werden: {detail}",
+    "signInFailed": "Die Anmeldung ist fehlgeschlagen: {detail}",
+    "keyMissing": "Geben Sie einen API-Schlüssel ein.",
+    "connectFailed": "Die Verbindung mit {provider} ist fehlgeschlagen: {detail}",
+    "providerUnknown": "{provider} steht nicht in der appsettings.json dieser App."
+  }
+}

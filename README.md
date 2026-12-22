@@ -37,7 +37,8 @@ editors, or scripts at `http://localhost:11434` and bring your own AI models.
   Sol, or Neutral with a click — no editor round-trip.*
 - **Command line or desktop app** — Run it in a console, or let the
   [desktop app](gearbox-ui/README.md) run it. *Both use the same engine, and the
-  app takes control of a proxy that is already running.*
+  app takes control of a proxy that is already running. The app speaks English,
+  German, and Spanish.*
 - **Extensible by design** — Drop in your own middleware to
   transform requests and responses. *Add custom logging, redaction, or prompt
   rewriting in a few lines.*
@@ -59,7 +60,8 @@ editors, or scripts at `http://localhost:11434` and bring your own AI models.
 
 This writes `AiProxy.exe` (the command line), `AiProxy Gearbox.exe` (the desktop app), and
 `appsettings.json` to `publish\`. During development, `cargo run` starts the command line and
-`cargo test` runs the tests. Both leave the desktop app out; add `--workspace` to include it.
+`cargo test` runs the tests. Both leave the desktop app out; add `--workspace` to include it. Its
+language tests run with `node --test gearbox-ui/tests/i18n.test.mjs`.
 
 The code is split into three crates:
 
