@@ -259,6 +259,11 @@ async fn replace_model(provider: String, from: String, to: String, desktop: Stat
 }
 
 #[tauri::command]
+async fn accept_replacement(provider: String, from: String, desktop: State<'_, Desktop>) -> Answer<Value> {
+    desktop.post("/models/accept", json!({ "provider": provider, "from": from })).await
+}
+
+#[tauri::command]
 async fn forget_model(provider: String, from: String, desktop: State<'_, Desktop>) -> Answer<Value> {
     desktop.post("/models/forget", json!({ "provider": provider, "from": from })).await
 }
@@ -312,6 +317,7 @@ fn main() {
             refresh_models,
             select_model,
             replace_model,
+            accept_replacement,
             forget_model,
             begin_sign_in,
             finish_sign_in,

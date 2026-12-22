@@ -62,6 +62,8 @@
     "lastOne": "Debe quedar al menos un modelo seleccionado.",
     "replacedHeading": "Sustituidos",
     "replaced": "{to} responde ahora en lugar de {from}.",
+    "acceptHint": "Aceptar: ocultar esta entrada, {model} sigue funcionando",
+    "accepted": "Aceptado. {to} sigue respondiendo en lugar de {from}.",
     "forgetHint": "Dejar de aceptar {model}",
     "forgotten": "{model} ya no se acepta."
   },

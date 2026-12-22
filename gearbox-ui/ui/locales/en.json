@@ -62,6 +62,8 @@
     "lastOne": "At least one model has to stay selected.",
     "replacedHeading": "Replaced",
     "replaced": "{to} now answers for {from}.",
+    "acceptHint": "Accept: hide this entry, {model} keeps working",
+    "accepted": "Accepted. {to} still answers for {from}.",
     "forgetHint": "Stop accepting {model}",
     "forgotten": "{model} is no longer accepted."
   },

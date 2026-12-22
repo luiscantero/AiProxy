@@ -423,6 +423,7 @@ routes, which work whether or not the gearbox is enabled. The `POST` routes requ
 | `POST /models/refresh` | `{}`                                  | Read the providers' model lists again |
 | `POST /models/select`  | `{ "provider", "model", "selected" }` | Add or remove a model |
 | `POST /models/replace` | `{ "provider", "from", "to" }`        | Let another model answer for an id |
+| `POST /models/accept`  | `{ "provider", "from" }`              | Hide a replacement in the desktop app; the old id keeps working |
 | `POST /models/forget`  | `{ "provider", "from" }`              | Stop accepting a replaced id |
 
 #### Model fallback middleware

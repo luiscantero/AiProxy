@@ -61,7 +61,7 @@ pub struct Replace {
 }
 
 #[derive(Deserialize)]
-pub struct Forget {
+pub struct Replaced {
     provider: String,
     from: String,
 }
@@ -81,7 +81,12 @@ pub async fn replace_model(State(app): State<Arc<App>>, Command(c): Command<Repl
     changed(app, result).await
 }
 
-pub async fn forget_model(State(app): State<Arc<App>>, Command(c): Command<Forget>) -> Response {
+pub async fn accept_replacement(State(app): State<Arc<App>>, Command(c): Command<Replaced>) -> Response {
+    let result = app.replacements.accept(&c.provider, &c.from).await;
+    changed(app, result).await
+}
+
+pub async fn forget_model(State(app): State<Arc<App>>, Command(c): Command<Replaced>) -> Response {
     let result = app.replacements.forget(&c.provider, &c.from).await;
     changed(app, result).await
 }

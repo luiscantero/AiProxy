@@ -118,18 +118,24 @@ const Models = (() => {
   }
 
   function replacementRow(provider, { from, to }) {
-    const remove = element("button", "remove", "×");
-    remove.type = "button";
-    remove.title = t("model.forgetHint", { model: from });
-    remove.setAttribute("aria-label", remove.title);
-    remove.disabled = busy;
-    remove.addEventListener("click", () => change(
-      "forget_model", { provider: provider.name, from }, { key: "model.forgotten", values: { model: from } }));
+    const action = (className, symbol, hint, command, done) => {
+      const button = element("button", className, symbol);
+      button.type = "button";
+      button.title = hint;
+      button.setAttribute("aria-label", hint);
+      button.disabled = busy;
+      button.addEventListener("click", () => change(command, { provider: provider.name, from }, done));
+      return button;
+    };
+    const accept = action("remove accept", "✓", t("model.acceptHint", { model: from }),
+      "accept_replacement", { key: "model.accepted", values: { from, to } });
+    const remove = action("remove", "×", t("model.forgetHint", { model: from }),
+      "forget_model", { key: "model.forgotten", values: { model: from } });
 
     const name = element("div", "old", from);
     name.title = from;
     return element("div", "replacement", name, element("div", "replacement-row",
-      element("span", "arrow", "→"), modelPicker(provider, from, to), remove));
+      element("span", "arrow", "→"), modelPicker(provider, from, to), accept, remove));
   }
 
   function modelRow(provider, model) {
@@ -229,9 +235,10 @@ const Models = (() => {
       if (provider.error) {
         section.append(element("div", "provider-error", t("model.listFailed", { detail: provider.error })));
       }
-      if (provider.replacements.length > 0) {
+      const replacements = provider.replacements.filter(r => !r.accepted);
+      if (replacements.length > 0) {
         section.append(element("h3", "", t("model.replacedHeading")),
-          ...provider.replacements.map(r => replacementRow(provider, r)),
+          ...replacements.map(r => replacementRow(provider, r)),
           element("h3", "", t("model.tab")));
       }
       const models = usable(provider)

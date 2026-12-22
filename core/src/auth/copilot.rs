@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -199,6 +199,10 @@ impl AuthProvider for CopilotProvider {
 
     fn replacements(&self) -> BTreeMap<String, String> {
         self.load().map(|s| s.replacements).unwrap_or_default()
+    }
+
+    fn accepted_replacements(&self) -> BTreeSet<String> {
+        self.load().map(|s| s.accepted_replacements).unwrap_or_default()
     }
 
     fn update_models(

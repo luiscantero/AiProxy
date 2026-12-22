@@ -157,6 +157,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/models/refresh", post(control::refresh_models))
         .route("/models/select", post(control::select_model))
         .route("/models/replace", post(control::replace_model))
+        .route("/models/accept", post(control::accept_replacement))
         .route("/models/forget", post(control::forget_model))
         .route("/gearbox", get(control::gearbox_page))
         .route("/gearbox/state", get(control::gearbox_state))

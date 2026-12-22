@@ -5,7 +5,7 @@ mod openai_compatible;
 mod state;
 mod store;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -57,6 +57,11 @@ pub trait AuthProvider: Send + Sync {
     /// Retired model ids and the selected model answering for each.
     fn replacements(&self) -> BTreeMap<String, String> {
         BTreeMap::new()
+    }
+
+    /// The replaced ids whose replacement the user has accepted.
+    fn accepted_replacements(&self) -> BTreeSet<String> {
+        BTreeSet::new()
     }
 
     /// Changes the stored state, serialized with the provider's own writes. An unchanged state is

@@ -72,6 +72,8 @@ pub struct SelectableModel {
 pub struct ModelReplacement {
     pub from: String,
     pub to: String,
+    /// The user has accepted it, so the desktop app no longer lists it.
+    pub accepted: bool,
 }
 
 impl ReplacementService {
@@ -160,14 +162,17 @@ impl ReplacementService {
                 id,
             }
         });
+        let accepted = provider.accepted_replacements();
         let replacements = prune(&provider.replacements(), &selected).into_iter();
+        let replacements =
+            replacements.map(|(from, to)| ModelReplacement { accepted: accepted.contains(&from), from, to });
         ProviderSelection {
             name: provider.name().into(),
             connected,
             sign_in: provider.sign_in(),
             error,
             models: models.collect(),
-            replacements: replacements.map(|(from, to)| ModelReplacement { from, to }).collect(),
+            replacements: replacements.collect(),
         }
     }
 
@@ -210,10 +215,24 @@ impl ReplacementService {
         Ok(())
     }
 
+    /// Marks a replacement as accepted. The old id keeps working.
+    pub async fn accept(&self, provider: &str, from: &str) -> Result<(), ProxyError> {
+        self.change(provider, |state, _| {
+            if !state.replacements.contains_key(from) {
+                return Err(ProxyError::Rejected(format!("'{from}' was not replaced.")));
+            }
+            state.accepted_replacements.insert(from.into());
+            Ok(())
+        })
+        .await
+        .map(drop)
+    }
+
     /// Stops accepting an id that was replaced.
     pub async fn forget(&self, provider: &str, from: &str) -> Result<(), ProxyError> {
         self.change(provider, |state, _| {
             state.replacements.remove(from);
+            state.accepted_replacements.remove(from);
             Ok(())
         })
         .await
@@ -383,6 +402,8 @@ pub fn replace(state: &mut AuthState, from: &str, to: &str) {
     }
     state.replacements.insert(from.into(), to.into());
     state.replacements.remove(to);
+    // Accepting covered the earlier swap, not this one.
+    state.accepted_replacements.remove(from);
 }
 
 /// The replacements that make sense for a selection: the stand-in is selected, the old id is not.

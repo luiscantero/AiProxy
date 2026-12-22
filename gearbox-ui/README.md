@@ -25,12 +25,12 @@ machine, the app only connects.
 
 Either way, the app talks to the proxy over HTTP:
 
-| Endpoint                                              | Purpose                                              |
-| ----------------------------------------------------- | ---------------------------------------------------- |
-| `GET  {proxy}/gearbox/state`                          | configured gears plus the engaged one                |
-| `POST {proxy}/gearbox/shift`                          | `{ "position": "3" }` engages a gear (`N` = Neutral) |
-| `GET  {proxy}/models/state`                           | models, selection, and replacements                  |
-| `POST {proxy}/models/{refresh,select,replace,forget}` | change them                                          |
+| Endpoint                                                     | Purpose                                              |
+| ------------------------------------------------------------ | ---------------------------------------------------- |
+| `GET  {proxy}/gearbox/state`                                 | configured gears plus the engaged one                |
+| `POST {proxy}/gearbox/shift`                                 | `{ "position": "3" }` engages a gear (`N` = Neutral) |
+| `GET  {proxy}/models/state`                                  | models, selection, and replacements                  |
+| `POST {proxy}/models/{refresh,select,replace,accept,forget}` | change them                                          |
 
 All HTTP happens in Rust, not in the webview, so the page runs under a strict `default-src 'self'`
 CSP and the app needs no remote-origin or CORS permissions. Signing in is the one thing that does not
@@ -64,7 +64,9 @@ says `Gearbox.Enabled: false`, the Gears tab says so and the window opens on Mod
   vendor whose models were all dropped (say, no more Gemini in Copilot). **Remove** drops the model
   without a stand-in. The number on the tab shows how many models are waiting for a decision.
 * **Replaced** lists the old names that still work and the model answering for each. Pick another
-  model there, or use **×** to stop accepting the old name.
+  model there, use **✓** to accept the change, or **×** to stop accepting the old name. An accepted
+  entry leaves the list while the old name keeps working. It returns if you give that name another
+  stand-in.
 * **Refresh** reads the providers' model lists again. The proxy also does this by itself every
   12 hours.
 

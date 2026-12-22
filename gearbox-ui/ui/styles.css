@@ -356,6 +356,7 @@ select.input option, select.input optgroup { background: var(--panel); }
 }
 
 .remove:hover { color: var(--red); }
+.remove.accept:hover { color: var(--green); }
 
 .empty { padding: 8px 6px; font-size: 12px; color: var(--muted); }
 

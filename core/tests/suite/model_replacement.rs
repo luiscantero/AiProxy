@@ -169,7 +169,7 @@ async fn the_user_decides_what_replaces_a_model_without_a_successor() {
     assert_eq!(summary(&after.models), [("claude-sonnet-6", true, false), ("gpt-5.6-sol", true, false)]);
     assert_eq!(
         after.replacements,
-        [ModelReplacement { from: "gemini-3.6-flash".into(), to: "claude-sonnet-6".into() }]
+        [ModelReplacement { from: "gemini-3.6-flash".into(), to: "claude-sonnet-6".into(), accepted: false }]
     );
     assert_eq!(proxy.chat("gemini-3.6-flash").await, "answer from claude-sonnet-6");
 
@@ -178,6 +178,38 @@ async fn the_user_decides_what_replaces_a_model_without_a_successor() {
     assert_eq!(proxy.chat("gemini-3.6-flash").await, "answer from gpt-5.6-sol");
     service.forget("fake", "gemini-3.6-flash").await.unwrap();
     assert_eq!(proxy.try_chat("gemini-3.6-flash").await.0, 404);
+}
+
+#[tokio::test]
+async fn an_accepted_replacement_keeps_working_until_the_next_swap() {
+    let proxy = Proxy::start(&["claude-opus-5"]).await;
+    let service = &proxy.app.replacements;
+    let entries = async || {
+        let replacements = proxy.state().await.replacements;
+        replacements.into_iter().map(|r| (r.from, r.to, r.accepted)).collect::<Vec<_>>()
+    };
+    let entry = |from: &str, to: &str, accepted| (from.to_string(), to.to_string(), accepted);
+    proxy.upstream.offer(&["claude-opus-5.6"]);
+    service.refresh_all().await;
+    assert_eq!(entries().await, [entry("claude-opus-5", "claude-opus-5.6", false)]);
+
+    let accept = json!({ "provider": "fake", "from": "claude-opus-5" });
+    assert_eq!(proxy.post("/models/accept", accept).await.0, 200);
+    service.refresh_all().await;
+    assert_eq!(entries().await, [entry("claude-opus-5", "claude-opus-5.6", true)]);
+    assert_eq!(proxy.chat("claude-opus-5").await, "answer from claude-opus-5.6");
+    assert!(matches!(service.accept("fake", "never-replaced").await, Err(ProxyError::Rejected(_))));
+
+    // The next retirement is news, the accepted one is not.
+    proxy.upstream.offer(&["claude-opus-6", "claude-sonnet-6"]);
+    service.refresh_all().await;
+    assert_eq!(
+        entries().await,
+        [entry("claude-opus-5", "claude-opus-6", true), entry("claude-opus-5.6", "claude-opus-6", false)]
+    );
+
+    service.replace("fake", "claude-opus-5", "claude-sonnet-6").await.unwrap();
+    assert_eq!(entries().await[0], entry("claude-opus-5", "claude-sonnet-6", false));
 }
 
 #[tokio::test]

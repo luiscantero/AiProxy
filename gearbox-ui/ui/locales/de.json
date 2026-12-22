@@ -62,6 +62,8 @@
     "lastOne": "Mindestens ein Modell muss ausgewählt bleiben.",
     "replacedHeading": "Ersetzt",
     "replaced": "{to} antwortet jetzt anstelle von {from}.",
+    "acceptHint": "Übernehmen: Eintrag ausblenden, {model} funktioniert weiter",
+    "accepted": "Übernommen. {to} antwortet weiterhin anstelle von {from}.",
     "forgetHint": "{model} nicht mehr akzeptieren",
     "forgotten": "{model} wird nicht mehr akzeptiert."
   },

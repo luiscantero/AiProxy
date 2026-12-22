@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,9 @@ pub struct AuthState {
     pub model_infos: ModelInfos,
     /// Retired model ids and the selected model answering for each.
     pub replacements: BTreeMap<String, String>,
+    /// Replaced ids the user has accepted. They keep working but need no more attention.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub accepted_replacements: BTreeSet<String>,
 }
 
 /// What a provider reports about a model. `None` means it did not say.
