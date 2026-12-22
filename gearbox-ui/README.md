@@ -39,7 +39,9 @@ so and the window opens on Models.
 * Tick a model to offer it to your editor; untick it to remove it. Changes apply immediately and are
   saved.
 * When a selected model is gone and has no newer version, the window opens on this tab and asks what
-  to use instead. The number on the tab shows how many models are waiting for a choice.
+  to do. Any other model of that connection can answer under the old name, which also covers a
+  vendor whose models were all dropped (say, no more Gemini in Copilot). **Remove** drops the model
+  without a stand-in. The number on the tab shows how many models are waiting for a decision.
 * **Replaced** lists the old names that still work and the model answering for each. Pick another
   model there, or use **×** to stop accepting the old name.
 * **Refresh** reads the providers' model lists again. The proxy also does this by itself every

@@ -388,8 +388,9 @@ replaces it with the **newest version of the same model line** and carries on:
   edited.
 - If the **line has ended**, nothing is replaced. The proxy logs a warning, and
   requests for that model go to another selected model, chosen as described under
-  [Model fallback](#model-fallback-middleware) even when `Fallback` is off. Choose a
-  new one in the [desktop app](gearbox-ui/README.md), or run
+  [Model fallback](#model-fallback-middleware) even when `Fallback` is off. The same
+  applies when a provider drops all models of a vendor. Choose any other model, or
+  remove the old one, in the [desktop app](gearbox-ui/README.md) or with
   `AiProxy models <provider>`.
 - A model the provider refuses but still lists (for example one your organization
   blocks) is not treated as retired.

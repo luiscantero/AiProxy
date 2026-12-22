@@ -198,6 +198,21 @@ public class ModelReplacementTests
     }
 
     [Fact]
+    public async Task A_retired_model_can_be_removed_without_a_stand_in()
+    {
+        var proxy = await Proxy.CreateAsync(["gemini-3.6-flash", "gpt-5.6-sol"]);
+        proxy.Upstream.Models = ["gpt-5.6-sol"];
+        await proxy.Replacements.RefreshAllAsync(Token);
+
+        await proxy.Replacements.SelectAsync("fake", "gemini-3.6-flash", selected: false, Token);
+
+        var state = (await proxy.Replacements.GetStateAsync(Token)).Providers.Single();
+        state.Models.Select(m => m.Id).Should().Equal("gpt-5.6-sol");
+        (await ProviderResolver.ResolveRequestedAsync(
+            [proxy.Provider], "gemini-3.6-flash", new ReasoningEffortOptions(), Token)).Should().BeNull();
+    }
+
+    [Fact]
     public async Task Deselecting_a_replacement_also_drops_the_old_id()
     {
         var proxy = await Proxy.CreateAsync(["claude-opus-5", "gpt-5.6-sol"]);

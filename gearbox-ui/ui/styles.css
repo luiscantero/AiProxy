@@ -278,10 +278,10 @@ body {
 
 .alert-title { overflow-wrap: anywhere; }
 .alert-text { margin: 4px 0 10px; color: var(--muted); }
-.alert .input { width: 100%; }
+.alert-row { display: flex; gap: 8px; }
 
 select.input { cursor: pointer; }
-select.input option { background: var(--panel); }
+select.input option, select.input optgroup { background: var(--panel); }
 
 .models-bar { display: flex; gap: 8px; }
 .save:disabled, .input:disabled { cursor: default; opacity: .6; }

@@ -34,13 +34,26 @@ const Models = (() => {
   const usable = provider => provider.models.filter(m => !m.retired);
   const needsAttention = () => (state?.providers ?? []).some(p => retired(p).length > 0);
 
-  // Closest relatives first: "gemini-3.6-flash" should offer the other Gemini models on top.
+  const wordsOf = id => id.toLowerCase().split(/[-_:/ ]/);
+  const familyOf = id => wordsOf(id)[0];
+
+  // Any model can stand in, since a provider may drop a whole family. Relatives come first, then
+  // the models already in use.
   function candidates(provider, id) {
-    const words = new Set(id.toLowerCase().split(/[-_:/ ]/));
-    const score = m => m.id.toLowerCase().split(/[-_:/ ]/).filter(w => words.has(w)).length;
-    return usable(provider)
+    const family = familyOf(id);
+    const words = new Set(wordsOf(id));
+    const score = m => wordsOf(m.id).filter(w => words.has(w)).length;
+    const models = usable(provider)
       .filter(m => m.id !== id)
       .sort((a, b) => score(b) - score(a) || a.id.localeCompare(b.id));
+
+    const related = models.filter(m => familyOf(m.id) === family);
+    const others = models.filter(m => familyOf(m.id) !== family);
+    return [
+      [`Other ${family} models`, related],
+      ["Models you use", others.filter(m => m.selected)],
+      ["More models", others.filter(m => !m.selected)]
+    ].filter(([, group]) => group.length > 0);
   }
 
   function modelPicker(provider, from, chosen) {
@@ -51,8 +64,11 @@ const Models = (() => {
       placeholder.disabled = true;
       select.add(placeholder);
     }
-    for (const model of candidates(provider, from)) {
-      select.add(new Option(model.id, model.id, false, model.id === chosen));
+    for (const [label, models] of candidates(provider, from)) {
+      const group = element("optgroup", "",
+        ...models.map(m => new Option(m.id, m.id, false, m.id === chosen)));
+      group.label = label;
+      select.append(group);
     }
     select.disabled = busy;
     select.addEventListener("change", () => change(
@@ -62,12 +78,39 @@ const Models = (() => {
     return select;
   }
 
+  function removeModel(provider, model) {
+    const dropped = provider.replacements.filter(r => r.to === model.id).map(r => r.from);
+    change(
+      "select_model",
+      { provider: provider.name, model: model.id, selected: false },
+      dropped.length > 0
+        ? `Removed ${model.id}, and ${dropped.join(", ")} with it.`
+        : `Removed ${model.id}.`);
+  }
+
+  function alertCard(provider, model) {
+    const family = familyOf(model.id);
+    const familyIsGone = !usable(provider).some(m => familyOf(m.id) === family);
+    const reason = familyIsGone
+      ? `${provider.name} no longer offers any ${family} models.`
+      : "It has no newer version.";
+
+    const remove = element("button", "save", "Remove");
+    remove.type = "button";
+    remove.title = `Stop offering ${model.id}`;
+    remove.disabled = busy;
+    remove.addEventListener("click", () => removeModel(provider, model));
+
+    return element("div", "alert",
+      element("div", "alert-title", element("b", "", model.id), " is no longer available"),
+      element("div", "alert-text",
+        `${reason} Choose any other model to answer under the old name, or remove it.`),
+      element("div", "alert-row", modelPicker(provider, model.id, null), remove));
+  }
+
   function renderAttention() {
     attention.replaceChildren(...state.providers.flatMap(provider =>
-      retired(provider).map(model => element("div", "alert",
-        element("div", "alert-title", element("b", "", model.id), " is no longer available"),
-        element("div", "alert-text", "Choose what to use instead. Your editor can keep the old name."),
-        modelPicker(provider, model.id, null)))));
+      retired(provider).map(model => alertCard(provider, model))));
   }
 
   function replacementRow(provider, { from, to }) {
@@ -90,16 +133,12 @@ const Models = (() => {
     box.type = "checkbox";
     box.checked = model.selected;
     box.disabled = busy;
-    box.addEventListener("change", () => {
-      const dropped = provider.replacements.filter(r => r.to === model.id).map(r => r.from);
-      const removed = dropped.length > 0
-        ? `Removed ${model.id}, and ${dropped.join(", ")} with it.`
-        : `Removed ${model.id}.`;
-      change(
+    box.addEventListener("change", () => box.checked
+      ? change(
         "select_model",
-        { provider: provider.name, model: model.id, selected: box.checked },
-        box.checked ? `Added ${model.id}.` : removed);
-    });
+        { provider: provider.name, model: model.id, selected: true },
+        `Added ${model.id}.`)
+      : removeModel(provider, model));
 
     const name = element("span", "model-id", model.id);
     const row = element("label", "model-row", box, name);
@@ -150,7 +189,7 @@ const Models = (() => {
     const count = state.providers.reduce((sum, p) => sum + retired(p).length, 0);
     badge.hidden = count === 0;
     badge.textContent = String(count);
-    badge.title = `${count} model(s) need a replacement`;
+    badge.title = `${count} model(s) need a decision`;
 
     renderAttention();
     renderList();

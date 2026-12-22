@@ -442,7 +442,7 @@ public sealed partial class ModelReplacementService
     [LoggerMessage(
         Level = LogLevel.Warning,
         Message = "Model {Model} is no longer offered by {Provider} and has no newer version; " +
-                  "choose another one in the desktop UI or with 'AiProxy models {Provider}'.")]
+                  "choose another one or remove it in the desktop UI or with 'AiProxy models {Provider}'.")]
     private static partial void LogNoSuccessor(ILogger logger, string model, string provider);
 
     [LoggerMessage(
